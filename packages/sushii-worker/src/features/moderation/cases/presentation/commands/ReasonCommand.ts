@@ -215,6 +215,7 @@ export class ReasonCommand extends SlashCommandHandler {
     const collector = interactionResponse.createMessageComponentCollector({
       componentType: ComponentType.Button,
       time: 2 * 60 * 1000, // 2 minutes
+      filter: (i) => i.message.interactionMetadata?.id === interaction.id,
     });
 
     let started = false;

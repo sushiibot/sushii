@@ -47,6 +47,7 @@ export class TagEditInteractionHandler {
     const collector = interactionResponse.createMessageComponentCollector({
       componentType: ComponentType.Button,
       time: EDIT_INTERFACE_TIMEOUT,
+      filter: (i) => i.message.interactionMetadata?.id === interaction.id,
     });
 
     let updatedTag: Tag | undefined;

@@ -21,5 +21,6 @@ export interface UpdateRoleMenuRequest {
   newMenuName?: string;
   description?: string;
   maxCount?: number;
-  requiredRole?: string;
+  // null clears the required role; undefined leaves it unchanged
+  requiredRole?: string | null;
 }

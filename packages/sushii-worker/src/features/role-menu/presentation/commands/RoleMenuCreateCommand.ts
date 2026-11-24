@@ -209,6 +209,8 @@ export class RoleMenuCreateCommand {
       const collector = msg.createMessageComponentCollector({
         idle: RoleMenuCreateCommand.SESSION_TIMEOUT_MS,
         dispose: true,
+        // Without this, clicks on published role menus in the same channel are collected too
+        filter: (i) => i.message.interactionMetadata?.id === interaction.id,
       });
 
       collector.on("collect", async (i) => {
@@ -755,7 +757,7 @@ export class RoleMenuCreateCommand {
     menuName: string,
     isEdit: boolean,
   ): Promise<void> {
-    const requiredRoleId = interaction.values[0] || undefined;
+    const requiredRoleId = interaction.values[0] ?? null;
 
     // Update menu
     await this.roleMenuManagementService.updateMenu({
