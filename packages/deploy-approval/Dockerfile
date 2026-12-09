@@ -1,4 +1,4 @@
-FROM oven/bun:1.3-debian@sha256:9dba1a1b43ce28c9d7931bfc4eb00feb63b0114720a0277a8f939ae4dfc9db6f
+FROM oven/bun:1.4-debian@sha256:3dddea58e1f8f2240eca906b023fedb944f9a8352515a35309fd0c879fe00aaa
 WORKDIR /app
 COPY --chown=bun:bun packages/deploy-approval/src ./src
 USER bun
