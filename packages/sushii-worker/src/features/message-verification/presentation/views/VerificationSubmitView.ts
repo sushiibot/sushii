@@ -14,15 +14,15 @@ export function createVerificationSubmitMessage(
   const container = new ContainerBuilder().setAccentColor(Color.Info);
   const expiresTs = Math.floor(expiresAt.getTime() / 1000);
 
-  let text = isRefresh
-    ? `## Message Updated\nThe previously saved record for this message has been updated.\n\n`
-    : `## Message Saved\n\n`;
-
-  text += `Share this code with the moderator if they requested it — expires <t:${expiresTs}:R>.\n\n`;
-  text += `**\`${code}\`**\n\n`;
-  text += `-# What was saved: the message text, author, timestamp, and any attachment filenames.\n`;
-  text += `-# Nothing is sent to anyone automatically — a moderator needs this code to access it.\n`;
-  text += `-# Only share this if a moderator explicitly asked for it.`;
+  const text = [
+    isRefresh ? "## Saved copy updated" : "## Message saved",
+    `**\`${code}\`** · Expires <t:${expiresTs}:R>`,
+    "",
+    "sushii does not notify moderators. Send the code privately to the moderator who requested it.",
+    "",
+    "-# Any moderator with the code can see your user ID, the message text, the author, the channel, and the timestamp.",
+    "-# They can also see attached images and the names of other files.",
+  ].join("\n");
 
   container.addTextDisplayComponents(
     new TextDisplayBuilder().setContent(text),
@@ -41,7 +41,7 @@ export function createVerificationSubmitErrorMessage(): InteractionReplyOptions 
   const container = new ContainerBuilder().setAccentColor(Color.Error);
   container.addTextDisplayComponents(
     new TextDisplayBuilder().setContent(
-      "## Error\nSomething went wrong while submitting the message. Please try again later.",
+      "## Could not save the message\nTry **Apps → Submit to Mods** again in a few minutes.",
     ),
   );
 

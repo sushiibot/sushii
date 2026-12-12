@@ -14,7 +14,7 @@ export class VerifyMessageGuideCommand extends SlashCommandHandler {
   command = new SlashCommandBuilder()
     .setName("verify-message-guide")
     .setDescription(
-      "How message verification works — what it solves and how to use it.",
+      "Learn how to request a verification code and look up a reported message.",
     )
     .setContexts(InteractionContextType.Guild)
     .setDefaultMemberPermissions(PermissionFlagsBits.ModerateMembers)

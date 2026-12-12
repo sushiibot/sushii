@@ -86,11 +86,11 @@ export function createVerificationLookupMessage(
   const footerParts = [
     `Submitted by <@${record.submitterUserId}> (\`${record.submitterUserId}\`) · <t:${submittedTs}:f>`,
     ...(wasRefreshed ? [`Updated <t:${updatedTs}:f>`] : []),
-    `Code \`${record.code}\` — verified by sushii`,
+    `Code \`${record.code}\``,
   ];
 
   const lines = [
-    `## Verified Message`,
+    `## Verified message`,
     `<@${record.authorId}> (\`${record.authorId}\`) · <t:${messageTs}:F>`,
     location,
     "",
@@ -141,7 +141,7 @@ export function createVerificationNotFoundMessage(): InteractionReplyOptions & {
   const container = new ContainerBuilder().setAccentColor(Color.Error);
   container.addTextDisplayComponents(
     new TextDisplayBuilder().setContent(
-      "## Code Not Found\nNo verification record was found for that code. It may have expired (records are kept for 24 hours) or the code may be incorrect.",
+      "## Code not found\nCheck all 8 characters. Codes expire after 24 hours. If the code expired, ask the reporter to submit the message again.",
     ),
   );
 
@@ -158,7 +158,7 @@ export function createVerificationLookupErrorMessage(): InteractionReplyOptions 
   const container = new ContainerBuilder().setAccentColor(Color.Error);
   container.addTextDisplayComponents(
     new TextDisplayBuilder().setContent(
-      "## Error\nSomething went wrong while looking up the verification record. Please try again later.",
+      "## Could not look up the code\nTry again in a few minutes.",
     ),
   );
   return {
