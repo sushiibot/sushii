@@ -56,6 +56,7 @@ export const PRODUCT_FEATURES: Readonly<Record<string, FeatureDefinition>> = {
       "MemberScreeningCommand",
       "ScreeningActionButtonHandler",
       "ScreeningIgnoreSelectHandler",
+      "ScreeningRulesButtonHandler",
     ],
   },
   "message-verification": {
@@ -202,6 +203,7 @@ export const STAFF_HANDLERS: readonly string[] = [
   "ScheduleConfigNewButtonHandler",
   "ScreeningActionButtonHandler",
   "ScreeningIgnoreSelectHandler",
+  "ScreeningRulesButtonHandler",
   "ServerCommand",
   "SettingsCommand",
   "SlowmodeCommand",
