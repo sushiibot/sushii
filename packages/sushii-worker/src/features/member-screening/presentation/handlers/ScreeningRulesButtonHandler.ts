@@ -13,84 +13,28 @@ import type { Logger } from "pino";
 
 import { ButtonHandler } from "@/shared/presentation/handlers";
 
+import {
+  type EditableRule,
+  automated,
+  changeThreshold,
+  customRule,
+  dirty,
+  openRule,
+  withRule,
+} from "../../application/ScreeningRuleEditor";
 import type { ScreeningSettingsLookup } from "../../application/ScreeningSettingsLookup";
 import type { ScreeningClassifier } from "../../domain/ScreeningClassifier";
 import { isTrivialMessage } from "../../domain/isTrivialMessage";
-import {
-  ACTION_MIN,
-  MAX_CUSTOM_RULES,
-  SCREENING_RULES,
-  decide,
-  rulesFor,
-  thresholdsFor,
-} from "../../domain/rules";
-import type {
-  ActiveScreeningSettings,
-  RuleThresholds,
-  ScreeningPolicy,
-  ScreeningRule,
-} from "../../domain/types";
+import { rulesFor } from "../../domain/rules";
 import type { DrizzleScreeningGuildRepository } from "../../infrastructure/DrizzleScreeningGuildRepository";
 import type { ScreeningPolicyStore } from "../../infrastructure/ScreeningPolicyStore";
 import {
-  ACTIONS,
-  describeChange,
-  percent,
+  type RulePanelState,
+  exactModal,
   ruleModal,
   rulesPanel,
   testModal,
 } from "../views/ScreeningRulesPanel";
-
-type Fields = Pick<ModalSubmitInteraction["fields"], "getTextInputValue">;
-export function editPolicy(
-  settings: ActiveScreeningSettings,
-  rule: ScreeningRule | undefined,
-  fields: Fields,
-): ScreeningPolicy | string {
-  const thresholds: RuleThresholds = {
-    review: null,
-    delete: null,
-    timeout: null,
-  };
-  for (const action of ["review", "delete", "timeout"] as const) {
-    const input = fields.getTextInputValue(action).trim().toLowerCase();
-    if (input === "off") continue;
-    const min = Math.max(
-      ACTION_MIN[action],
-      Math.ceil(settings.reviewThreshold * 100),
-    );
-    if (!/^\d{1,3}$/.test(input) || Number(input) < min || Number(input) > 100)
-      return `For ${action}, enter ${min} to 100 or off.`;
-    thresholds[action] = Number(input) / 100;
-  }
-  if (rule && !rule.id.startsWith("c_")) return { id: rule.id, thresholds };
-  const name = fields.getTextInputValue("name").trim();
-  const prompt = fields.getTextInputValue("prompt").trim();
-  if (
-    !/^[\p{L}\p{N}][\p{L}\p{N} ]{0,23}$/u.test(name) ||
-    !prompt ||
-    prompt.length > 400
-  )
-    return "Enter a short name with letters, numbers or spaces and a description.";
-  const others = (settings.policies ?? []).filter((p) => p.id !== rule?.id);
-  if (others.filter((p) => p.prompt).length >= MAX_CUSTOM_RULES)
-    return "You can have up to five custom rules.";
-  if (
-    [
-      ...SCREENING_RULES.flatMap((r) => [r.id, r.title]),
-      ...others.map((p) => p.name ?? p.id),
-      "constructor",
-    ].some((n) => n.toLowerCase() === name.toLowerCase())
-  )
-    return "Choose a unique rule name.";
-  const old = rule && settings.policies?.find((p) => p.id === rule.id);
-  // Scores from a previous definition must never appear in the new rule's preview.
-  const id =
-    old?.prompt === prompt
-      ? old.id
-      : (`c_${crypto.randomUUID().replaceAll("-", "").slice(0, 16)}` as const);
-  return { id, name, prompt, thresholds };
-}
 
 function mayEdit(i: MessageComponentInteraction | ModalSubmitInteraction) {
   return (
@@ -135,32 +79,39 @@ export class ScreeningRulesButtonHandler extends ButtonHandler {
     }
     const classifier = this.classifier;
     let saved = initial;
-    let draft: ActiveScreeningSettings | undefined;
-    let editing: ScreeningPolicy | undefined;
-    let note = "";
-    let preview = "";
+    let state: RulePanelState = {};
     let version = 0;
     let busy = false;
-    const render = () =>
-      rulesPanel(
-        draft ?? saved,
-        !!draft,
-        [preview, note].filter(Boolean).join("\n"),
-        !!editing,
+    const current = () =>
+      state.editor ? withRule(saved, state.editor) : saved;
+    const render = () => rulesPanel(current(), state);
+    const edit = async (
+      policy: EditableRule,
+      original = state.editor?.original,
+    ) => {
+      const history = await this.store.preview(
+        guildId,
+        policy.id,
+        policy.thresholds,
       );
+      state = { editor: { original, policy, history } };
+    };
     const response = await start.reply({
       ...render(),
       flags: MessageFlags.Ephemeral | MessageFlags.IsComponentsV2,
       withResponse: true,
     });
     const msg = response.resource?.message;
-    if (!msg) return;
+    if (!msg) {
+      return;
+    }
+    let latest: MessageComponentInteraction | ModalSubmitInteraction = start;
     const collector = msg.createMessageComponentCollector({
-      time: 10 * 60_000,
+      idle: 10 * 60_000,
       filter: (i) => i.user.id === start.user.id,
     });
     collector.on("end", () => {
-      void start
+      void latest
         .editReply({ components: [new TextDisplayBuilder().setContent(stale)] })
         .catch((err) => this.logger.debug({ err }, "Rules panel expired"));
     });
@@ -173,20 +124,18 @@ export class ScreeningRulesButtonHandler extends ButtonHandler {
           await i.reply({ content: denied, flags: MessageFlags.Ephemeral });
           return;
         }
-        const current = draft ?? saved;
-        const test = i.customId === "test";
-        const remove =
-          i.isStringSelectMenu() && i.values[0].startsWith("remove:c_")
-            ? current.policies?.find((p) => "remove:" + p.id === i.values[0])
-            : undefined;
-        const selected =
-          i.customId === "refine"
-            ? rulesFor(current).find((r) => r.id === editing?.id)
-            : i.isStringSelectMenu()
-              ? rulesFor(current).find((r) => r.id === i.values[0])
-              : undefined;
-        if (test || i.customId === "add" || selected) {
-          const modal = test ? testModal() : ruleModal(current, selected);
+        const { editor, confirm } = state;
+        const id = i.customId;
+        const value = i.isStringSelectMenu() ? i.values[0] : undefined;
+        const modal =
+          id === "test"
+            ? testModal(state.test?.sample)
+            : id === "add" || id === "retry" || id === "wording"
+              ? ruleModal(editor, state.correction?.values)
+              : id === "review" && value === "exact"
+                ? exactModal(saved)
+                : null;
+        if (modal) {
           await i.showModal(modal);
           const submit = await i.awaitModalSubmit({
             time: 180000,
@@ -213,91 +162,94 @@ export class ScreeningRulesButtonHandler extends ButtonHandler {
         }
         busy = locked = true;
         version++;
-        if (reply.isModalSubmit() && !reply.isFromMessage()) return;
+        if (reply.isModalSubmit() && !reply.isFromMessage()) {
+          return;
+        }
 
         if (!(await this.lookup.find(guildId))) {
           await reply.reply({ content: stale, flags: MessageFlags.Ephemeral });
           collector.stop();
           return;
         }
-        if (reply.isModalSubmit()) {
-          if (test) {
-            const text = reply.fields.getTextInputValue("text");
-            if (isTrivialMessage(text))
-              note =
-                "Live screening skips messages without letters or numbers.";
-            else if (!(await this.store.reserveTest(saved)))
-              note =
-                "Wait 15 seconds between tests. Each server gets 20 per UTC day. Reopen if settings changed.";
-            else {
-              const rules = rulesFor(current);
-              // defer: OpenRouter may take longer than Discord’s response window.
-              await reply.deferUpdate();
-              const { scores } = await classifier.classifyText(
-                { new_message: { text } },
-                rules,
-              );
-              const { actions, flagged, matches, reviewed } = decide(
-                current,
-                scores,
-              );
-              const result =
-                actions.map((p) => ACTIONS[p.action]).join(" + ") ||
-                (flagged ? "Review only" : "No match");
-              note =
-                `**Test · ${result}** — no action taken\n` +
-                rules
-                  .map((r) => {
-                    const label =
-                      matches
-                        .filter((p) => p.id === r.id)
-                        .map((p) => ACTIONS[p.action])
-                        .join(" + ") ||
-                      (reviewed.some((m) => m.id === r.id)
-                        ? "Review only"
-                        : null);
-                    const score = `${r.title} ${percent(scores[r.id] ?? 0)}`;
-                    return label ? `**${score} → ${label}**` : score;
-                  })
-                  .join(" · ");
-            }
-          } else {
-            const policy = editPolicy(current, selected, reply.fields);
-            if (typeof policy === "string") {
-              note = policy;
-            } else {
-              const policies = (current.policies ?? []).filter(
-                (p) => p.id !== selected?.id,
-              );
-              policies.push(policy);
-              editing = policy;
-              draft = { ...saved, policies };
-              note = "";
-              preview = describeChange(
-                policy,
-                await this.store.preview(
-                  guildId,
-                  policy.id,
-                  thresholdsFor(saved, policy),
-                ),
-              );
-            }
+        state.note = undefined;
+        if (id === "back") {
+          state = { editor };
+        } else if (id === "close") {
+          state = {};
+        } else if (id === "scores" && state.test) {
+          state.test.expanded = !state.test.expanded;
+        } else if (id === "rule" && value && !editor) {
+          const policy = openRule(saved, value);
+          if (policy) {
+            await edit(policy, policy);
           }
-        } else if (remove && !draft) {
-          editing = undefined;
-          draft = {
-            ...saved,
-            policies: saved.policies?.filter((p) => p.id !== remove.id),
+        } else if (
+          id === "remove" &&
+          editor?.original?.prompt &&
+          !dirty(editor)
+        ) {
+          state = { editor, confirm: "remove" };
+        } else if (
+          editor &&
+          (id === "review" || id === "delete" || id === "timeout")
+        ) {
+          const input = reply.isModalSubmit()
+            ? reply.fields.getTextInputValue("percent")
+            : value;
+          if (input === undefined) {
+            return;
+          }
+          const policy = changeThreshold(saved, editor.policy, id, input);
+          if (typeof policy === "string") {
+            state.note = policy;
+          } else {
+            await edit(policy);
+          }
+        } else if (reply.isModalSubmit() && id === "test") {
+          state = { editor };
+          const sample = reply.fields.getTextInputValue("text");
+          if (isTrivialMessage(sample)) {
+            state.note = "Screening skips messages without letters or numbers.";
+          } else if (!(await this.store.reserveTest(saved))) {
+            state.note =
+              "Wait 15 seconds between tests. Each server gets 20 per UTC day. Reopen if settings changed.";
+          } else {
+            // defer: OpenRouter may take longer than Discord’s response window.
+            await reply.deferUpdate();
+            const { scores } = await classifier.classifyText(
+              { new_message: { text: sample } },
+              rulesFor(current()),
+            );
+            state = { editor, test: { sample, scores, expanded: false } };
+          }
+        } else if (reply.isModalSubmit()) {
+          const values = {
+            name: reply.fields.getTextInputValue("name"),
+            prompt: reply.fields.getTextInputValue("prompt"),
           };
-          preview = `Remove **${remove.name}**?`;
-          note = "";
-        } else if (i.customId === "discard") {
-          editing = undefined;
-          preview = "";
-          draft = undefined;
-          note = "";
-        } else if (i.customId === "save" && draft) {
-          if (!(await this.repo.savePolicies(saved, draft.policies ?? []))) {
+          const policy = customRule(saved, editor, values.name, values.prompt);
+          if (typeof policy === "string") {
+            state = { editor, correction: { message: policy, values } };
+          } else {
+            await edit(policy);
+          }
+        } else if (
+          editor &&
+          id === "save" &&
+          dirty(editor) &&
+          automated(editor.policy.thresholds)
+        ) {
+          state = { editor, confirm: "automation" };
+        } else if (
+          editor &&
+          ((id === "save" &&
+            dirty(editor) &&
+            !automated(editor.policy.thresholds)) ||
+            (id === "commit" && confirm === "automation") ||
+            (id === "removeNow" && confirm === "remove"))
+        ) {
+          const next = withRule(saved, editor, id === "removeNow");
+          if (!(await this.repo.savePolicies(saved, next.policies ?? []))) {
             await reply.reply({
               content: stale,
               flags: MessageFlags.Ephemeral,
@@ -309,29 +261,35 @@ export class ScreeningRulesButtonHandler extends ButtonHandler {
             {
               guildId,
               by: i.user.id,
-              rules: draft.policies?.map((p) => ({
-                id: p.id,
-                thresholds: thresholdsFor(saved, p),
-              })),
+              rule: editor.policy.id,
+              thresholds: editor.policy.thresholds,
+              removed: id === "removeNow",
             },
             "Saved screening rules",
           );
-          saved = draft;
-          editing = undefined;
-          preview = "";
-          draft = undefined;
-          note = "Saved. Changes apply to future messages.";
+          saved = next;
+          state = {
+            note:
+              id === "removeNow"
+                ? "Rule removed."
+                : "Changes saved for future messages.",
+          };
         }
         if (!collector.ended) {
-          if (reply.deferred) await start.editReply(render());
-          else await reply.update(render());
+          if (reply.deferred) {
+            await reply.editReply(render());
+          } else {
+            await reply.update(render());
+          }
+          latest = reply;
         }
       } catch (err) {
         if (
           err instanceof DiscordjsError &&
           err.code === DiscordjsErrorCodes.InteractionCollectorError
-        )
+        ) {
           return;
+        }
         this.logger.warn({ err, guildId }, "Screening panel failed");
         const error = {
           content:
@@ -346,7 +304,9 @@ export class ScreeningRulesButtonHandler extends ButtonHandler {
           this.logger.debug({ err }, "Rules panel response failed"),
         );
       } finally {
-        if (locked) busy = false;
+        if (locked) {
+          busy = false;
+        }
       }
     });
   }

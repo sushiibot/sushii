@@ -5,6 +5,7 @@ import {
   ContainerBuilder,
   LabelBuilder,
   ModalBuilder,
+  SeparatorBuilder,
   StringSelectMenuBuilder,
   TextDisplayBuilder,
   TextInputBuilder,
@@ -12,88 +13,432 @@ import {
   escapeMarkdown,
 } from "discord.js";
 
-import { MAX_CUSTOM_RULES, rulesFor, thresholdsFor } from "../../domain/rules";
+import {
+  type RuleAction,
+  type RuleEditor,
+  actionKeys,
+  automated,
+  dirty,
+  minimum,
+} from "../../application/ScreeningRuleEditor";
+import {
+  MAX_CUSTOM_RULES,
+  decide,
+  rulesFor,
+  thresholdsFor,
+} from "../../domain/rules";
 import type {
-  ScreeningGuildSettings,
-  ScreeningPolicy,
+  ActiveScreeningSettings,
+  RuleThresholds,
   ScreeningRule,
+  ScreeningRuleId,
 } from "../../domain/types";
 
-export const ACTIONS = {
-  review: "Review only",
-  delete: "Delete message",
-  timeout: "Time out for 10 minutes",
+const percent = (n: number) => `${Number((n * 100).toFixed(2))}%`;
+const threshold = (n: number) => percent(n) + (n === 1 ? "" : "+");
+const title = (r: ScreeningRule) =>
+  r.id.startsWith("c_")
+    ? r.title
+    : r.title.charAt(0).toUpperCase() + r.title.slice(1);
+const text = (value: string) => new TextDisplayBuilder().setContent(value);
+const button = (id: string, label: string, style = ButtonStyle.Secondary) =>
+  new ButtonBuilder().setCustomId(id).setLabel(label).setStyle(style);
+const row = (...buttons: ButtonBuilder[]) =>
+  new ActionRowBuilder<ButtonBuilder>().addComponents(buttons);
+const menu = (select: StringSelectMenuBuilder) =>
+  new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(select);
+const quote = (value: string) =>
+  `> ${escapeMarkdown(value.replace(/\s+/g, " "), { maskedLink: true })}`;
+const labels = {
+  review: "Review",
+  delete: "Delete",
+  timeout: "Timeout (10 min)",
 };
-export const percent = (n: number) => `${Number((n * 100).toFixed(2))}%`;
-
-function button(id: string, label: string, style = ButtonStyle.Secondary) {
-  return new ButtonBuilder().setCustomId(id).setLabel(label).setStyle(style);
+const line = (k: RuleAction, n: number | null) =>
+  `${labels[k]} · ${n === null ? "Off" : threshold(n)}`;
+const divider = () => new SeparatorBuilder();
+export interface TestResult {
+  sample: string;
+  scores: Partial<Record<ScreeningRuleId, number>>;
+  expanded: boolean;
 }
-export function rulesPanel(
-  settings: ScreeningGuildSettings,
-  draft: boolean,
-  note: string,
-  canRefine = false,
-) {
+export interface RulePanelState {
+  editor?: RuleEditor;
+  confirm?: "remove" | "automation";
+  test?: TestResult;
+  note?: string;
+  correction?: { message: string; values: { name: string; prompt: string } };
+}
+
+function summary(t: RuleThresholds) {
+  return (
+    actionKeys
+      .flatMap((k) =>
+        t[k] === null
+          ? []
+          : [`${k === "timeout" ? "Timeout" : labels[k]} ${threshold(t[k])}`],
+      )
+      .join(" · ") || "Off"
+  );
+}
+
+function overview(panel: ContainerBuilder, settings: ActiveScreeningSettings) {
   const rules = rulesFor(settings);
+  const custom = rules.filter((r) => r.id.startsWith("c_"));
+  const auto: string[] = [];
+  const reviews: number[] = [];
   const options = rules.map((r) => {
-    const p = settings.policies?.find((p) => p.id === r.id);
-    const t = thresholdsFor(settings, p);
-    const value = (n: number | null) => (n === null ? "off" : percent(n));
-    return {
-      value: r.id,
-      label: r.title,
-      description: `Review ${value(t.review)} · Delete ${value(t.delete)} · Timeout ${value(t.timeout)}`,
-    };
+    const t = thresholdsFor(
+      settings,
+      settings.policies?.find((p) => p.id === r.id),
+    );
+    if (automated(t)) {
+      const actions = [
+        t.delete !== null && `Delete ${threshold(t.delete)}`,
+        t.timeout !== null && `Timeout (10 min) ${threshold(t.timeout)}`,
+      ].filter(Boolean);
+      auto.push(`**${title(r)}**\n${actions.join(" · ")}`);
+    }
+    if (t.review !== null) {
+      reviews.push(t.review);
+    }
+    return { label: title(r), value: r.id, description: summary(t) };
   });
-  const lines = options.map((o) => `**${o.label}** · ${o.description}`);
-  const panel = new ContainerBuilder().addTextDisplayComponents(
-    new TextDisplayBuilder().setContent(
-      [
-        "## Member screening · Text rules",
-        `Server minimum ${percent(settings.reviewThreshold)}. Delete and timeout can both run. Automatic actions always post a review. Bans stay manual.`,
-        ...lines,
-        draft ? "**Unsaved changes** · Try a sample before saving." : null,
-        note || null,
-      ]
-        .filter(Boolean)
-        .join("\n"),
+  const range =
+    reviews.length && new Set(reviews).size === 1
+      ? ` at ${threshold(reviews[0])}`
+      : "";
+  const status = auto.length
+    ? `**${auto.length} automatic ${auto.length === 1 ? "rule" : "rules"}** · Bans stay manual`
+    : reviews.length
+      ? `**Review only** · No automatic actions`
+      : "**All rules off**";
+  const destination = reviews.length
+    ? `${reviews.length} ${reviews.length === 1 ? "rule flags" : "rules flag"} messages${range} in <#${settings.logChannelId}>.`
+    : auto.length
+      ? `Actions are logged in <#${settings.logChannelId}>.`
+      : "Choose a rule to start screening.";
+  panel.addTextDisplayComponents(
+    text(
+      `## Member screening\n${status}\n${destination}\n-# First ${settings.maxMessages} messages within ${settings.windowHours}h of joining`,
     ),
   );
-  if (!draft && options.length)
+  if (options.length) {
     panel.addActionRowComponents(
-      new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(
+      menu(
         new StringSelectMenuBuilder()
           .setCustomId("rule")
-          .setPlaceholder("Edit a rule or change its action")
-          .addOptions([
-            ...options,
-            ...rules
-              .filter((r) => r.id.startsWith("c_"))
-              .map((r) => ({
-                value: "remove:" + r.id,
-                label: "Remove " + r.title,
-                description: "Preview removal before saving",
-              })),
-          ]),
+          .setPlaceholder(`Choose a rule (${options.length})`)
+          .addOptions(options),
       ),
     );
-  const buttons = new ActionRowBuilder<ButtonBuilder>();
-  if (draft)
-    buttons.addComponents(
-      button("save", "Save changes", ButtonStyle.Primary),
-      button("discard", "Discard"),
-    );
-  else if (rules.filter((r) => r.id.startsWith("c_")).length < MAX_CUSTOM_RULES)
-    buttons.addComponents(
-      button("add", "New custom rule", ButtonStyle.Primary),
-    );
-  if (canRefine) buttons.addComponents(button("refine", "Edit draft"));
-  buttons.addComponents(button("test", "Test message"));
-  panel.addActionRowComponents(buttons);
-  return { components: [panel], allowedMentions: { parse: [] as [] } };
+  }
+  const buttons = [button("test", "Test message")];
+  if (custom.length < MAX_CUSTOM_RULES) {
+    buttons.unshift(button("add", "New rule", ButtonStyle.Primary));
+  }
+  panel.addActionRowComponents(row(...buttons));
+  if (auto.length) {
+    panel
+      .addSeparatorComponents(divider())
+      .addTextDisplayComponents(text(auto.join("\n\n")));
+  }
 }
 
+function picker(
+  settings: ActiveScreeningSettings,
+  key: RuleAction,
+  current: number | null,
+) {
+  const min = minimum(settings, key);
+  const values =
+    key === "review"
+      ? [min, 75, 80, 85, 90, 95, 99, 100]
+      : Array.from({ length: 101 - min }, (_, i) => min + i);
+  if (
+    current !== null &&
+    Number.isInteger(Number((100 * current).toFixed(8)))
+  ) {
+    values.push(Math.round(current * 100));
+  }
+  const options = [...new Set(values.filter((v) => v >= min))]
+    .sort((a, b) => a - b)
+    .map((v) => ({
+      value: String(v),
+      label: line(key, v / 100),
+      default: current === v / 100,
+    }));
+  const select = new StringSelectMenuBuilder()
+    .setCustomId(key)
+    .setPlaceholder(line(key, current))
+    .addOptions(
+      { value: "off", label: line(key, null), default: current === null },
+      ...options,
+    );
+  if (key === "review") {
+    select.addOptions({ value: "exact", label: "Enter another percentage…" });
+  }
+  return menu(select);
+}
+
+function historyLine(editor: RuleEditor) {
+  const {
+    policy: { thresholds: t },
+    history: h,
+  } = editor;
+  if (editor.original && editor.original.prompt !== editor.policy.prompt) {
+    return "Past scores apply to the old wording. Test the new wording before saving.";
+  }
+  if (!h.checked) {
+    return "No scores in the last 7 days. Test a sample before saving.";
+  }
+  const hits = actionKeys.flatMap((k) =>
+    t[k] === null ? [] : [`${labels[k]} **${h[k]}**`],
+  );
+  return hits.length
+    ? `**7-day preview** · ${h.checked} checks\n${hits.join(" · ")}\n-# A message can count toward more than one action.`
+    : "This rule won’t flag or act on messages.";
+}
+
+function editorView(
+  panel: ContainerBuilder,
+  settings: ActiveScreeningSettings,
+  editor: RuleEditor,
+  confirm: RulePanelState["confirm"],
+) {
+  const { policy, original } = editor;
+  const r = rulesFor(settings).find((r) => r.id === policy.id);
+  if (!r) {
+    throw new Error("Missing screening rule");
+  }
+  const name = title(r);
+  const t = policy.thresholds;
+  if (confirm === "remove") {
+    panel
+      .addTextDisplayComponents(
+        text(
+          `## Remove ${original?.name}?\nThis stops future checks for this rule. Previous reviews stay in <#${settings.logChannelId}>.`,
+        ),
+      )
+      .addActionRowComponents(
+        row(
+          button("back", "Cancel"),
+          button("removeNow", "Remove rule", ButtonStyle.Danger),
+        ),
+      );
+    return;
+  }
+  if (confirm === "automation") {
+    const consequences = [
+      t.delete !== null && `**${threshold(t.delete)}** · Delete the message`,
+      t.timeout !== null &&
+        `**${threshold(t.timeout)}** · Time out the member for 10 minutes`,
+    ].filter(Boolean);
+    if (policy.prompt && original?.prompt !== policy.prompt) {
+      consequences.unshift("**New wording**", quote(policy.prompt));
+    }
+    if (t.timeout !== null) {
+      if (t.delete === null) {
+        consequences.push("The message stays visible.");
+      } else {
+        if (t.delete > t.timeout) {
+          consequences.push(
+            "Below the delete threshold, the message stays visible.",
+          );
+        }
+        consequences.push(
+          `At ${threshold(Math.max(t.delete, t.timeout))} both actions run.`,
+        );
+      }
+    }
+    panel
+      .addTextDisplayComponents(
+        text(
+          `## Save automatic actions?\n**${name}** · Future messages only\n${consequences.join("\n")}\n-# Actions are logged in <#${settings.logChannelId}>.`,
+        ),
+      )
+      .addSeparatorComponents(divider())
+      .addTextDisplayComponents(text(historyLine(editor)))
+      .addActionRowComponents(
+        row(
+          button("back", "Back"),
+          button("commit", "Save automation", ButtonStyle.Danger),
+        ),
+      );
+    return;
+  }
+  const description = policy.prompt
+    ? quote(policy.prompt)
+    : r.instructions.replace("`new_message.text`", "the message");
+  panel
+    .addTextDisplayComponents(
+      text(
+        `## ${name}\n**${dirty(editor) ? "Unsaved changes" : policy.prompt ? "Saved rule" : "Built-in rule"}**\n${description}`,
+      ),
+    )
+    .addSeparatorComponents(divider())
+    .addTextDisplayComponents(
+      text(
+        "**Minimum confidence**\n-# Each action runs when the score reaches its threshold.",
+      ),
+    );
+  for (const k of actionKeys) {
+    panel.addActionRowComponents(picker(settings, k, t[k]));
+  }
+  panel.addTextDisplayComponents(text(historyLine(editor)));
+  const changed = dirty(editor);
+  const actions = [
+    button(
+      "test",
+      "Test message",
+      changed ? ButtonStyle.Secondary : ButtonStyle.Primary,
+    ),
+  ];
+  const nav = [button("close", changed ? "Discard" : "Back")];
+  if (changed) {
+    actions.push(
+      button(
+        "save",
+        automated(t) ? "Review changes" : "Save changes",
+        ButtonStyle.Primary,
+      ),
+    );
+  }
+  if (policy.prompt) {
+    (changed ? nav : actions).push(button("wording", "Edit wording"));
+  }
+  if (original?.prompt && !changed) {
+    nav.push(button("remove", "Remove rule", ButtonStyle.Danger));
+  }
+  panel.addActionRowComponents(row(...actions), row(...nav));
+}
+
+function testView(
+  panel: ContainerBuilder,
+  settings: ActiveScreeningSettings,
+  test: TestResult,
+  editor?: RuleEditor,
+) {
+  const { reviewed, matches, actions, flagged } = decide(settings, test.scores);
+  const outcome =
+    actions.length > 1
+      ? "Would delete and time out"
+      : actions[0]?.action === "delete"
+        ? "Would delete the message"
+        : actions[0]?.action === "timeout"
+          ? "Would time out the member"
+          : flagged
+            ? "Would flag for review"
+            : "No match";
+  if (actions.length) {
+    panel.setAccentColor(0xe3aa47);
+  }
+  const draft =
+    editor && dirty(editor) ? "-# Includes your unsaved changes\n" : "";
+  const rules = rulesFor(settings)
+    .slice()
+    .sort((a, b) => (test.scores[b.id] ?? 0) - (test.scores[a.id] ?? 0));
+  const lines = rules.flatMap((r) => {
+    const hit = reviewed.some((m) => m.id === r.id);
+    if (
+      !test.expanded &&
+      !hit &&
+      r.id !== editor?.policy.id &&
+      (flagged || r !== rules[0])
+    ) {
+      return [];
+    }
+    const t = thresholdsFor(
+      settings,
+      settings.policies?.find((p) => p.id === r.id),
+    );
+    const score = test.scores[r.id] ?? 0;
+    const keys = actionKeys.filter((k) => t[k] !== null);
+    const next = keys
+      .filter((k) => (t[k] ?? 0) > score)
+      .sort((a, b) => (t[a] ?? 0) - (t[b] ?? 0))[0];
+    const triggered = matches
+      .filter((m) => m.id === r.id)
+      .map((m) => labels[m.action]);
+    const reason = !keys.length
+      ? "Off"
+      : hit
+        ? triggered.join(" + ") || "Review"
+        : "No match";
+    const detail =
+      next && t[next] !== null
+        ? ` · ${labels[next]} at ${percent(t[next])}`
+        : "";
+    return [`**${title(r)}** · ${percent(score)}\n-# ${reason}${detail}`];
+  });
+  panel
+    .addTextDisplayComponents(
+      text(
+        `## ${outcome}\n**Test only · No action taken**\n${draft}${quote(test.sample)}`,
+      ),
+    )
+    .addSeparatorComponents(divider())
+    .addTextDisplayComponents(text(lines.join("\n") || "No rules configured."));
+  panel.addActionRowComponents(
+    row(
+      button("test", "Test again"),
+      button("scores", test.expanded ? "Summary" : "All scores"),
+    ),
+  );
+  const nav = [button("back", editor ? "Back to rule" : "Back to rules")];
+  if (editor && dirty(editor)) {
+    nav.push(
+      button(
+        "save",
+        automated(editor.policy.thresholds) ? "Review changes" : "Save changes",
+        ButtonStyle.Primary,
+      ),
+    );
+  }
+  panel.addActionRowComponents(row(...nav));
+}
+
+export function rulesPanel(
+  settings: ActiveScreeningSettings,
+  state: RulePanelState = {},
+) {
+  const { editor, note, test, confirm, correction } = state;
+  const panel = new ContainerBuilder().setAccentColor(
+    correction || confirm
+      ? 0xda4351
+      : test
+        ? 0x43b89c
+        : editor && dirty(editor)
+          ? 0xe3aa47
+          : 0x5865f2,
+  );
+  if (note) {
+    panel.addTextDisplayComponents(text(note));
+  }
+  if (correction) {
+    panel
+      .addTextDisplayComponents(
+        text(
+          "## Check your rule\n" +
+            correction.message +
+            "\n-# Your entries are still here.",
+        ),
+      )
+      .addActionRowComponents(
+        row(
+          button("retry", "Fix rule", ButtonStyle.Primary),
+          button("back", "Cancel"),
+        ),
+      );
+  } else if (test) {
+    testView(panel, settings, test, editor);
+  } else if (editor) {
+    editorView(panel, settings, editor, confirm);
+  } else {
+    overview(panel, settings);
+  }
+  return { components: [panel], allowedMentions: { parse: [] as [] } };
+}
 function field(
   id: string,
   label: string,
@@ -105,74 +450,55 @@ function field(
     .setCustomId(id)
     .setStyle(max > 40 ? TextInputStyle.Paragraph : TextInputStyle.Short)
     .setMaxLength(max);
-  if (value) input.setValue(value);
-  if (placeholder) input.setPlaceholder(placeholder);
+  if (value) {
+    input.setValue(value);
+  }
+  if (placeholder) {
+    input.setPlaceholder(placeholder);
+  }
   return new LabelBuilder().setLabel(label).setTextInputComponent(input);
 }
 
-export function testModal() {
-  return new ModalBuilder()
-    .setCustomId(crypto.randomUUID())
-    .setTitle("Test without taking action")
-    .addLabelComponents(
-      field(
-        "text",
-        "Sample message · no conversation history",
-        500,
-        undefined,
-        "One test per 15 seconds, 20 per server per UTC day",
-      ),
-    );
+function modal(title: string) {
+  return new ModalBuilder().setCustomId(crypto.randomUUID()).setTitle(title);
 }
-
-export function ruleModal(
-  settings: ScreeningGuildSettings,
-  rule?: ScreeningRule,
-) {
-  const p = rule && settings.policies?.find((p) => p.id === rule.id);
-  const custom = !rule || rule.id.startsWith("c_");
-  const modal = new ModalBuilder()
-    .setCustomId(crypto.randomUUID())
-    .setTitle(rule?.title ?? "New custom rule");
-  if (custom)
-    modal.addLabelComponents(
-      field("name", "Name · letters, numbers and spaces", 24, p?.name),
-      field(
-        "prompt",
-        "Describe what should match and what to allow",
-        400,
-        p?.prompt,
-        "Match sexist insults comparing women to horses. Allow neutral talk about riding horses.",
-      ),
-    );
-  const t = thresholdsFor(settings, p);
-  const threshold = (id: keyof typeof t, label: string) => {
-    const n = t[id];
-    return field(
-      id,
-      label,
-      3,
-      n === null ? "off" : String(Math.round(n * 100)),
-    ).setDescription("Enter a whole percentage or type off to disable.");
-  };
-  return modal.addLabelComponents(
-    threshold("review", "Flag for review (%)"),
-    threshold("delete", "Delete message (%) · minimum 90"),
-    threshold("timeout", "Timeout for 10 minutes (%) · minimum 95"),
+export function testModal(previous?: string) {
+  return modal("Test a message").addLabelComponents(
+    field(
+      "text",
+      "Sample message",
+      500,
+      previous,
+      "Paste a message to check all rules.",
+    ).setDescription(
+      "No actions or chat history. One test per 15 seconds, up to 20 per server each UTC day.",
+    ),
   );
 }
-export function describeChange(
-  p: ScreeningPolicy,
-  history: { checked: number; review: number; delete: number; timeout: number },
+export function ruleModal(
+  editor?: RuleEditor,
+  previous?: { name: string; prompt: string },
 ) {
-  return [
-    p.prompt
-      ? `> ${escapeMarkdown(p.prompt.replace(/\s+/g, " "), { maskedLink: true })}`
-      : null,
-    history.checked
-      ? `Last 7 days · ${history.checked} checks\nAt threshold · ${history.review} review · ${history.delete} delete · ${history.timeout} timeout. Counts can overlap.`
-      : "No scores for this rule version in the last 7 days. Try a sample message.",
-  ]
-    .filter(Boolean)
-    .join("\n");
+  const p = previous ?? editor?.policy;
+  return modal(editor ? "Edit wording" : "New custom rule").addLabelComponents(
+    field("name", "Rule name", 24, p?.name, "Letters, numbers and spaces"),
+    field(
+      "prompt",
+      "What should match?",
+      400,
+      p?.prompt,
+      "Flag sexist insults comparing women to horses. Allow riding discussions and reports of abuse.",
+    ).setDescription("Describe what to flag and what to allow."),
+  );
+}
+export function exactModal(settings: ActiveScreeningSettings) {
+  return modal("Review threshold").addLabelComponents(
+    field(
+      "percent",
+      `Minimum confidence · ${minimum(settings, "review")}–100%`,
+      3,
+      undefined,
+      "Enter a whole number",
+    ),
+  );
 }
