@@ -15,6 +15,8 @@ import { PostgresTestDatabase } from "@/test/PostgresTestDatabase";
 import type { ScreeningGuildSettings } from "../domain/types";
 import { SCREENING_DEFAULTS, defaultScreeningSettings } from "../domain/types";
 import { DrizzleScreeningGuildRepository } from "./DrizzleScreeningGuildRepository";
+import { DrizzleScreeningVerdictRepository } from "./DrizzleScreeningVerdictRepository";
+import { ScreeningPolicyStore } from "./ScreeningPolicyStore";
 
 const GUILD = "100000000000000001";
 const logger = pino({ level: "silent" });
@@ -54,6 +56,75 @@ describe("DrizzleScreeningGuildRepository", () => {
   function newRepo(): DrizzleScreeningGuildRepository {
     return new DrizzleScreeningGuildRepository(db, logger, () => now);
   }
+
+  test("policy edits, test reservations and enforcement are conditional on current settings", async () => {
+    const repo = newRepo();
+    const store = new ScreeningPolicyStore(db);
+    const initial = await repo.upsert(settings());
+    expect(await store.reserveTest(initial)).toBe(false);
+    await db.insert(schema.guildFeatureFlagsInAppPublic).values({
+      guildId: BigInt(GUILD),
+      flag: "member_screening",
+      enabledBy: 1n,
+      enabledAt: new Date(),
+    });
+    expect(await store.reserveTest(initial)).toBe(true);
+    expect(await store.reserveTest(initial)).toBe(false);
+    expect(
+      await repo.savePolicies(initial, [
+        {
+          id: "scam",
+          thresholds: { review: 0.7, delete: 0.92, timeout: 0.95 },
+        },
+      ]),
+    ).toBe(true);
+    expect(await repo.savePolicies(initial, [])).toBe(false);
+    const saved = await repo.findByGuildId(GUILD);
+    if (!saved) throw new Error("missing settings");
+    const verdicts = new DrizzleScreeningVerdictRepository(db);
+    const row = await verdicts.insert({
+      guildId: GUILD,
+      channelId: "1",
+      userId: "2",
+      messageId: "3",
+      kind: "text",
+      flagged: true,
+      scores: { scam: 0.93 },
+      createdAt: new Date(),
+    });
+    expect(
+      await store.preview(GUILD, "scam", {
+        review: 0.7,
+        delete: 0.92,
+        timeout: 0.95,
+      }),
+    ).toEqual({
+      checked: 1,
+      review: 1,
+      delete: 1,
+      timeout: 0,
+    });
+    expect(
+      await store.preview(GUILD, "c_new", {
+        review: 0.7,
+        delete: null,
+        timeout: 0.95,
+      }),
+    ).toEqual({
+      checked: 0,
+      review: 0,
+      delete: 0,
+      timeout: 0,
+    });
+    expect(await store.claim(initial, row.id, "pending")).toBe(false);
+    expect(await store.claim(saved, row.id, "pending")).toBe(true);
+    expect(await store.claim(saved, row.id, "pending")).toBe(false);
+    await store.finish(row.id, "deleted", true, null);
+    expect(await verdicts.findById(row.id)).toMatchObject({
+      automation: "deleted",
+      messageDeleted: true,
+    });
+  });
 
   test("upsert inserts, replaces and round-trips settings", async () => {
     const repo = newRepo();

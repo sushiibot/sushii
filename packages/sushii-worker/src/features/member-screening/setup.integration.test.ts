@@ -68,7 +68,7 @@ describe("setupMemberScreeningFeature", () => {
     expect(feature.commands[0].registeredGuilds).toEqual([
       "418504865543749642",
     ]);
-    expect(feature.buttonHandlers).toHaveLength(1);
+    expect(feature.buttonHandlers).toHaveLength(2);
     expect(feature.selectMenuHandlers).toHaveLength(1);
     expect(feature.tasks).toHaveLength(1);
     expect(feature.eventHandlers).toHaveLength(4);
@@ -88,7 +88,7 @@ describe("setupMemberScreeningFeature", () => {
     const feature = setup(undefined);
 
     expect(feature.commands).toHaveLength(1);
-    expect(feature.buttonHandlers).toHaveLength(1);
+    expect(feature.buttonHandlers).toHaveLength(2);
     expect(feature.selectMenuHandlers).toHaveLength(1);
     expect(feature.tasks).toHaveLength(1);
     expect(feature.eventHandlers).toHaveLength(2);

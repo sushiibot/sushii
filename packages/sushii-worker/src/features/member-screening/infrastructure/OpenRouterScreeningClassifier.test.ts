@@ -164,7 +164,7 @@ describe("classifyText", () => {
       .catch((e: unknown) => e);
     expect(calls).toHaveLength(1);
     expect((err as Error).message).toBe("OpenRouter returned a non-object");
-    expect((err as Error).cause).toEqual({ path: "/systemone" });
+    expect((err as Error).cause).toEqual({ path: "/decisions" });
   });
 
   test("retries once on a 5xx error object inside a 200", async () => {
@@ -185,7 +185,7 @@ describe("classifyText", () => {
       .classifyText(state, scamOnly)
       .catch((e: unknown) => e);
     expect(calls).toHaveLength(1);
-    expect((err as Error).message).toBe("systemone request failed");
+    expect((err as Error).message).toBe("decisions request failed");
     expect((err as Error).cause).toEqual({ error });
   });
 
@@ -199,13 +199,13 @@ describe("classifyText", () => {
     expect((err as Error).cause).toBeInstanceOf(SyntaxError);
   });
 
-  test("posts one noul per rule to /systemone and reads answers", async () => {
+  test("posts one noul per rule to /decisions and reads answers", async () => {
     const { fetchFn, calls } = fakeFetch(() => textAnswers());
     const v = await classifier(fetchFn).classifyText(state, SCREENING_RULES);
 
     expect(calls).toHaveLength(1);
     const call = calls[0];
-    expect(call?.url).toBe("https://openrouter.ai/api/v1/systemone");
+    expect(call?.url).toBe("https://openrouter.ai/api/v1/decisions");
     expect(call?.init.method).toBe("POST");
     expect(new Headers(call?.init.headers).get("Authorization")).toBe(
       "Bearer test-key",
@@ -241,7 +241,7 @@ describe("classifyText", () => {
     const { fetchFn } = fakeFetch(() => Response.json({ answers: {} }));
     await expect(
       classifier(fetchFn).classifyText(state, scamOnly),
-    ).rejects.toThrow("systemone response missing answer");
+    ).rejects.toThrow("decisions response missing answer");
   });
 
   test("retries once on a 5xx", async () => {
@@ -288,7 +288,7 @@ describe("classifyText", () => {
     expect(err).toBeInstanceOf(Error);
     expect((err as Error).message).toContain("502");
     expect((err as Error).cause).toMatchObject({
-      path: "/systemone",
+      path: "/decisions",
       status: 502,
       body: "bad gateway",
     });
@@ -527,4 +527,19 @@ describe("classifyImage", () => {
       ),
     ).rejects.toThrow("Unrecognized image review");
   });
+});
+
+test("candidate models use the decision endpoint and reject invalid probabilities", async () => {
+  const { fetchFn, calls } = fakeFetch(() => textAnswers(1.01));
+  const candidate = new OpenRouterScreeningClassifier(
+    "test-key",
+    logger,
+    fetchFn,
+    "liquid/d1.3",
+  );
+  await expect(candidate.classifyText(state, scamOnly)).rejects.toThrow(
+    "decisions response missing answer",
+  );
+  expect(calls[0].body.model).toBe("liquid/d1.3");
+  expect(calls[0].body.provider).toEqual({ data_collection: "deny" });
 });

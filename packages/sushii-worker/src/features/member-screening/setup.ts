@@ -24,11 +24,13 @@ import { ScreeningPostRenderer } from "./application/ScreeningPostRenderer";
 import { ScreeningSettingsLookup } from "./application/ScreeningSettingsLookup";
 import { ScreeningSettingsService } from "./application/ScreeningSettingsService";
 import type { ScreeningClassifier } from "./domain/ScreeningClassifier";
+import { DiscordScreeningAutomation } from "./infrastructure/DiscordScreeningAutomation";
 import { DiscordScreeningPostPublisher } from "./infrastructure/DiscordScreeningPostPublisher";
 import { DrizzleScreeningGuildRepository } from "./infrastructure/DrizzleScreeningGuildRepository";
 import { DrizzleScreeningMessageContextRepository } from "./infrastructure/DrizzleScreeningMessageContextRepository";
 import { DrizzleScreeningVerdictRepository } from "./infrastructure/DrizzleScreeningVerdictRepository";
 import { OpenRouterScreeningClassifier } from "./infrastructure/OpenRouterScreeningClassifier";
+import { ScreeningPolicyStore } from "./infrastructure/ScreeningPolicyStore";
 import { OtelScreeningMetrics } from "./infrastructure/metrics/OtelScreeningMetrics";
 import { ScreeningVerdictRetentionTask } from "./infrastructure/tasks/ScreeningVerdictRetentionTask";
 import { MemberScreeningCommand } from "./presentation/commands/MemberScreeningCommand";
@@ -38,6 +40,7 @@ import { ScreeningMessageDeleteHandler } from "./presentation/events/ScreeningMe
 import { ScreeningMessageHandler } from "./presentation/events/ScreeningMessageHandler";
 import { ScreeningActionButtonHandler } from "./presentation/handlers/ScreeningActionButtonHandler";
 import { ScreeningIgnoreSelectHandler } from "./presentation/handlers/ScreeningIgnoreSelectHandler";
+import { ScreeningRulesButtonHandler } from "./presentation/handlers/ScreeningRulesButtonHandler";
 
 export interface MemberScreeningFeatureOptions {
   client: Client;
@@ -139,6 +142,7 @@ export function setupMemberScreeningFeature({
       )
     : unconfiguredClassifier;
 
+  const policyStore = new ScreeningPolicyStore(db);
   const service = new MemberScreeningService(
     activeSettings,
     verdictRepository,
@@ -148,6 +152,8 @@ export function setupMemberScreeningFeature({
     renderer,
     metrics,
     logger.child({ component: "MemberScreeningService" }),
+    undefined,
+    new DiscordScreeningAutomation(client, policyStore, logger),
   );
 
   const eventHandlers: EventHandlers = [
@@ -183,6 +189,13 @@ export function setupMemberScreeningFeature({
     autocompletes: [],
     contextMenuHandlers: [],
     buttonHandlers: [
+      new ScreeningRulesButtonHandler(
+        activeSettings,
+        guildRepository,
+        policyStore,
+        openRouterApiKey ? classifier : null,
+        logger,
+      ),
       new ScreeningActionButtonHandler(
         moderationService,
         verdictRepository,

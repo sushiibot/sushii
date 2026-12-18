@@ -273,7 +273,7 @@ describe("buildSettingsPanel", () => {
         feedbackButton(),
       );
       expect(shape(json)).toBe(
-        `17(${[TABS, SEP, ROW, ROW, ROW, SEP, ROW, ROW, SEP, FOOTER].join(",")})`,
+        `17(${[TABS, SEP, ROW, ROW, "10", "1(2,2)", ROW, ROW, SEP, FOOTER].join(",")})`,
       );
       expect(allText(json)).toContain(
         `<:enabled:1400000000000000001> **Member screening** · Reviews in <#${CH.screening}> · checks avatars`,

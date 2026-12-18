@@ -70,7 +70,7 @@ interface OpenRouterError {
   message?: string;
 }
 
-interface SystemOneResponse {
+interface DecisionsResponse {
   model?: string;
   error?: OpenRouterError;
   answers?: Record<string, { noul?: number }>;
@@ -162,15 +162,16 @@ export class OpenRouterScreeningClassifier implements ScreeningClassifier {
     private readonly apiKey: string,
     private readonly logger: Logger,
     private readonly fetchFn: typeof fetch = fetch,
+    private readonly textModel: string = TEXT_MODEL,
   ) {}
 
-  /** One noul per rule about the new message, via OpenRouter's System One endpoint (TypeSafe shape). */
+  /** One noul per rule about the new message, via OpenRouter's Decisions endpoint. */
   async classifyText(
     state: TextState,
     rules: readonly ScreeningRule[],
   ): Promise<TextVerdict> {
     if (rules.length === 0) {
-      return { scores: {}, model: TEXT_MODEL, cost: null };
+      return { scores: {}, model: this.textModel, cost: null };
     }
     const questions = Object.fromEntries(
       rules.map((r) => [
@@ -178,19 +179,19 @@ export class OpenRouterScreeningClassifier implements ScreeningClassifier {
         { type: "noul", instructions: r.instructions, criteria: r.criteria },
       ]),
     );
-    const json = await this.withRetry("/systemone", async () => {
-      const res = (await this.postOnce("/systemone", {
-        model: TEXT_MODEL,
+    const json = await this.withRetry("/decisions", async () => {
+      const res = (await this.postOnce("/decisions", {
+        model: this.textModel,
         state,
         questions,
         provider: NO_DATA_COLLECTION,
-      })) as SystemOneResponse;
+      })) as DecisionsResponse;
       if (res.error) {
         const cause = { error: res.error };
         if (isRetryableStatus(Number(res.error.code))) {
-          throw new RetryableError("systemone request failed", { cause });
+          throw new RetryableError("decisions request failed", { cause });
         }
-        throw new Error("systemone request failed", { cause });
+        throw new Error("decisions request failed", { cause });
       }
       return res;
     });
@@ -198,8 +199,8 @@ export class OpenRouterScreeningClassifier implements ScreeningClassifier {
     const scores: Partial<Record<ScreeningRuleId, number>> = {};
     for (const r of rules) {
       const p = json.answers?.[r.id]?.noul;
-      if (typeof p !== "number") {
-        throw new Error("systemone response missing answer", {
+      if (typeof p !== "number" || !Number.isFinite(p) || p < 0 || p > 1) {
+        throw new Error("decisions response missing answer", {
           cause: { rule: r.id },
         });
       }
@@ -207,7 +208,7 @@ export class OpenRouterScreeningClassifier implements ScreeningClassifier {
     }
     return {
       scores,
-      model: json.model ?? TEXT_MODEL,
+      model: json.model ?? this.textModel,
       cost: json.usage?.cost ?? null,
     };
   }
@@ -296,7 +297,7 @@ export class OpenRouterScreeningClassifier implements ScreeningClassifier {
     return { ...parseImageReview(content), ...meta };
   }
 
-  /** One retry: OpenRouter's /systemone returns sporadic 520s and timeouts that succeed on retry. */
+  /** One retry: OpenRouter's /decisions returns sporadic 520s and timeouts that succeed on retry. */
   private async withRetry<T>(
     path: string,
     attempt: () => Promise<T>,

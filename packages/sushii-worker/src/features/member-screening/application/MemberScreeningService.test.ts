@@ -121,6 +121,7 @@ function fakeVerdictRepo() {
   });
 
   const repo = {
+    findById: mock(async (id: number) => rows.find((r) => r.id === id) ?? null),
     insert: mock(async (v: NewScreeningVerdict) => {
       const row = toRow(v);
       rows.push(row);
@@ -231,6 +232,7 @@ function setup(
     recordOutcome: mock(() => undefined),
   };
 
+  const automation = { run: mock(async () => undefined) };
   const service = new MemberScreeningService(
     settingsLookup,
     verdictRepo as unknown as ScreeningVerdictRepository,
@@ -241,10 +243,12 @@ function setup(
     metrics as unknown as ScreeningMetrics,
     pino({ level: "silent" }),
     () => NOW,
+    automation,
   );
 
   return {
     service,
+    automation,
     settingsLookup,
     verdictRepo,
     rows,
@@ -1096,4 +1100,22 @@ describe("MemberScreeningService review fixes", () => {
       null,
     );
   });
+});
+
+test("enforces only a posted, complete text verdict", async () => {
+  const { service, automation, classifier, publisher } = setup({
+    settings: settings({
+      policies: [{ id: "scam", action: "delete", threshold: 0.9 }],
+    }),
+  });
+  classifier.classifyText.mockImplementation(async () => textVerdict(0.95));
+  await service.screenMessage(message({ content: "a".repeat(501) }));
+  expect(automation.run).not.toHaveBeenCalled();
+  await service.screenMessage(message());
+  expect(automation.run).toHaveBeenCalledTimes(1);
+  publisher.post.mockImplementation(async () => {
+    throw new Error("no review channel");
+  });
+  await service.screenMessage(message());
+  expect(automation.run).toHaveBeenCalledTimes(1);
 });

@@ -1,3 +1,4 @@
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle } from "discord.js";
 import type { ContainerBuilder } from "discord.js";
 
 import type { RowState } from "@/features/guild-settings/application/SettingsStatus";
@@ -11,6 +12,7 @@ import {
   divider,
   editButton,
   rowSection,
+  rowText,
   smallText,
   statusIcon,
   toggleButton,
@@ -113,8 +115,8 @@ export function addAutomodPanel(
 
   if (input.screening && states.screening) {
     const state = states.screening;
-    container.addSectionComponents(
-      rowSection({
+    container.addTextDisplayComponents(
+      rowText({
         icon: icon(state),
         name: "Member screening",
         value: screeningValue(state, input.screening),
@@ -125,12 +127,23 @@ export function addAutomodPanel(
               )
             : null,
         ],
-        accessory: editButton("screening", input.expired),
       }),
     );
+    const controls = new ActionRowBuilder<ButtonBuilder>().addComponents(
+      editButton("screening", input.expired).setLabel("Screening settings"),
+    );
+    if (input.screening.enabled)
+      controls.addComponents(
+        new ButtonBuilder()
+          .setCustomId("/screening/rules")
+          .setLabel("Screening rules")
+          .setStyle(ButtonStyle.Secondary)
+          .setDisabled(input.expired),
+      );
+    container.addActionRowComponents(controls);
+  } else {
+    container.addSeparatorComponents(divider());
   }
-
-  container.addSeparatorComponents(divider());
 
   const exemptRoles = mod.automodExemptRoleIds;
   container.addSectionComponents(

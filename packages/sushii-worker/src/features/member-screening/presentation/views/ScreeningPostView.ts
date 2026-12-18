@@ -68,6 +68,7 @@ export const IGNORE_REASON_OPTIONS: readonly {
 export function scoreBars(
   scores: Record<string, number>,
   reviewThreshold: number,
+  reviewedLabels?: string[],
 ): string {
   const ids = orderedRuleIds(scores);
   const width = Math.max(0, ...ids.map((id) => id.length)) + 1;
@@ -75,12 +76,13 @@ export function scoreBars(
     const p = scores[id] ?? 0;
     const filled = Math.min(BAR_CELLS, Math.max(0, Math.round(p * BAR_CELLS)));
     let color = "";
-    if (p >= Math.max(HIGH_THRESHOLD, reviewThreshold)) {
+    const matched = reviewedLabels?.includes(id) ?? p >= reviewThreshold;
+    if (matched && p >= HIGH_THRESHOLD) {
       color = ANSI_RED;
-    } else if (p >= reviewThreshold) {
+    } else if (matched) {
       color = ANSI_YELLOW;
     }
-    const marker = p >= reviewThreshold ? " ◀" : "";
+    const marker = matched ? " ◀" : "";
     const line = `${id.padEnd(width)}${p.toFixed(2)} ${"█".repeat(filled)}${"░".repeat(BAR_CELLS - filled)}${marker}`;
     return color ? `${color}${line}${ANSI_RESET}` : line;
   });
@@ -117,7 +119,7 @@ function oneLine(text: string): string {
 function titleFor(verdict: ScreeningVerdict): string {
   if (verdict.kind === "text") {
     const rule = SCREENING_RULES.find((r) => r.id === verdict.topRule);
-    return `### ⚠️ Suspicious message · likely ${rule?.title ?? verdict.topRule ?? "rule violation"}`;
+    return `### ⚠️ Suspicious message · likely ${rule?.title ?? judgedText(verdict).labels?.[verdict.topRule ?? ""] ?? verdict.topRule ?? "rule violation"}`;
   }
   const cats = verdict.categories ?? [];
   const what = verdict.kind === "pfp" ? "profile picture" : "image link";
@@ -197,7 +199,7 @@ function addTextBody(
   const scores: Record<string, number> = {};
   for (const [id, p] of Object.entries(verdict.scores ?? {})) {
     if (p !== undefined) {
-      scores[id] = p;
+      scores[judged.labels?.[id] ?? id] = p;
     }
   }
   container
@@ -208,7 +210,7 @@ function addTextBody(
     .addSeparatorComponents(separator())
     .addTextDisplayComponents(
       new TextDisplayBuilder().setContent(
-        `${scoreBars(scores, reviewThreshold)}\n${footer(verdict)}`,
+        `${scoreBars(scores, reviewThreshold, judged.reviewedLabels)}\n${verdict.automation ? "⚡ " + verdict.automation + "\n" : ""}${footer(verdict)}`,
       ),
     );
 }

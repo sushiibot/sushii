@@ -30,6 +30,7 @@ import type {
   IgnoreReason,
   JudgedImage,
   JudgedText,
+  ScreeningPolicy,
   ScreeningRuleId,
   VerdictKind,
   VerdictOutcome,
@@ -244,9 +245,7 @@ export const messageLogPostsInAppPublic = appPublic.table(
       .defaultNow()
       .notNull(),
   },
-  (table) => [
-    index("message_log_posts_created_at_idx").on(table.createdAt),
-  ],
+  (table) => [index("message_log_posts_created_at_idx").on(table.createdAt)],
 );
 
 export const guildConfigsInAppPublic = appPublic.table("guild_configs", {
@@ -1527,6 +1526,9 @@ export const screeningGuildsInAppPublic = appPublic.table("screening_guilds", {
   logChannelId: bigint("log_channel_id", { mode: "bigint" }),
   maxMessages: integer("max_messages").notNull(),
   windowHours: integer("window_hours").notNull(),
+  policies: jsonb("policies").$type<ScreeningPolicy[]>().default([]).notNull(),
+  lastTest: timestamp("last_test", { withTimezone: true }),
+  testsToday: integer("tests_today").default(0).notNull(),
   reviewThreshold: doublePrecision("review_threshold").notNull(),
   rules: text("rules").array().$type<ScreeningRuleId[]>(),
   checkAvatars: boolean("check_avatars").notNull(),
@@ -1563,6 +1565,7 @@ export const screeningVerdictsInAppPublic = appPublic.table(
     userId: bigint("user_id", { mode: "bigint" }).notNull(),
     messageId: bigint("message_id", { mode: "bigint" }).notNull(),
     kind: text("kind").$type<VerdictKind>().notNull(),
+    automation: text("automation"),
     scores: jsonb("scores").$type<Partial<Record<ScreeningRuleId, number>>>(),
     categories: jsonb("categories").$type<string[]>(),
     topRule: text("top_rule").$type<ScreeningRuleId>(),
@@ -1602,6 +1605,9 @@ export const screeningVerdictsInAppPublic = appPublic.table(
       "screening_verdicts_ignore_reason_check",
       sql`${table.ignoreReason} IN (${sql.raw(IGNORE_REASONS.map((r) => `'${r}'`).join(", "))})`,
     ),
+    uniqueIndex("screening_automation_once")
+      .on(table.messageId)
+      .where(sql`automation is not null`),
     index("screening_verdicts_created_at_idx").on(table.createdAt),
     index("screening_verdicts_guild_id_created_at_idx").on(
       table.guildId,

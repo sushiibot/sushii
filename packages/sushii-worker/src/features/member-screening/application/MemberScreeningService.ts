@@ -17,13 +17,14 @@ import type {
   ScreeningMessageContextRepository,
 } from "../domain/repositories/ScreeningMessageContextRepository";
 import type { ScreeningVerdictRepository } from "../domain/repositories/ScreeningVerdictRepository";
-import { rulesFor, topRule } from "../domain/rules";
+import { decide, rulesFor, topRule } from "../domain/rules";
 import {
   ACTION_LOOKBACK_DAYS,
   type ActiveScreeningSettings,
   type ImageKind,
   type JudgedText,
   type NewScreeningVerdict,
+  type ScreeningAction,
   type ScreeningGuildSettings,
   type ScreeningVerdict,
   type VerdictKind,
@@ -141,6 +142,14 @@ export class MemberScreeningService {
     private readonly metrics: ScreeningMetrics,
     private readonly logger: Logger,
     private readonly now: () => Date = () => new Date(),
+    private readonly automation?: {
+      run(
+        msg: ScreenedMessage,
+        settings: ActiveScreeningSettings,
+        row: ScreeningVerdict,
+        actions: ScreeningAction[],
+      ): Promise<void>;
+    },
   ) {}
 
   /** Runs the text, avatar and image checks for a new member. Never throws. */
@@ -422,7 +431,6 @@ export class MemberScreeningService {
       kind: "text",
       joinedAt: msg.member.joinedAt,
       ordinal,
-      judged: judgedLines([...recent, current], userId),
       createdAt: now,
     };
 
@@ -430,14 +438,33 @@ export class MemberScreeningService {
       const verdict = await this.classifyOrRecordError(base, span, () =>
         this.classifier.classifyText(state, rulesFor(settings)),
       );
-      const flagged = Object.values(verdict.scores).some(
-        (p) => p !== undefined && p >= settings.reviewThreshold,
-      );
+      const { flagged, reviewed } = decide(settings, verdict.scores);
       return this.saveVerdict(
         {
           ...base,
           scores: verdict.scores,
-          topRule: topRule(verdict.scores),
+          judged: {
+            ...judgedLines([...recent, current], userId),
+            ...(settings.policies?.length
+              ? {
+                  labels: Object.fromEntries(
+                    settings.policies
+                      .filter((p) => p.name)
+                      .map((p) => [p.id, p.name ?? p.id]),
+                  ),
+                  reviewedLabels: reviewed.map((r) =>
+                    r.id.startsWith("c_") ? r.title : r.id,
+                  ),
+                }
+              : {}),
+          },
+          topRule: topRule(
+            flagged
+              ? Object.fromEntries(
+                  reviewed.map((r) => [r.id, verdict.scores[r.id]]),
+                )
+              : verdict.scores,
+          ),
           flagged,
           model: verdict.model,
           cost: verdict.cost,
@@ -446,6 +473,20 @@ export class MemberScreeningService {
       );
     });
     if (!row?.flagged) {
+      return;
+    }
+
+    const { actions } = decide(settings, row.scores ?? {});
+    if (
+      this.automation &&
+      actions.length &&
+      msg.content.length <= STATE_TEXT_MAX
+    ) {
+      // A dedicated review post must exist before enforcement and retain its own audit trail.
+      await this.postNew(row, settings.logChannelId);
+      await this.automation.run(msg, settings, row, actions);
+      const updated = await this.verdictRepo.findById(row.id);
+      if (updated) await this.refreshPosts([updated]);
       return;
     }
 

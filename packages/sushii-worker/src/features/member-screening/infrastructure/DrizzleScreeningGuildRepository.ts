@@ -11,6 +11,7 @@ import type {
 } from "../domain/repositories/ScreeningGuildRepository";
 import type { ScreeningGuildSettings } from "../domain/types";
 import { defaultScreeningSettings } from "../domain/types";
+import { unchanged } from "./ScreeningPolicyStore";
 
 const SNAPSHOT_TTL_MS = 60_000;
 const RETRY_AFTER_FAILURE_MS = 5_000;
@@ -25,6 +26,7 @@ function toSettings(row: ScreeningGuildRow): ScreeningGuildSettings {
     maxMessages: row.maxMessages,
     windowHours: row.windowHours,
     reviewThreshold: row.reviewThreshold,
+    ...(row.policies?.length ? { policies: row.policies } : {}),
     rules: row.rules ?? null,
     checkAvatars: row.checkAvatars,
     dailyCheckCap: row.dailyCheckCap,
@@ -39,6 +41,7 @@ function toRow(settings: ScreeningGuildSettings): ScreeningGuildInsert {
     maxMessages: settings.maxMessages,
     windowHours: settings.windowHours,
     reviewThreshold: settings.reviewThreshold,
+    policies: settings.policies ?? [],
     rules: settings.rules,
     checkAvatars: settings.checkAvatars,
     dailyCheckCap: settings.dailyCheckCap,
@@ -99,6 +102,22 @@ export class DrizzleScreeningGuildRepository
       values,
       Object.keys(set).length > 0 ? set : { guildId: values.guildId },
     );
+  }
+
+  async savePolicies(
+    expected: ScreeningGuildSettings,
+    policies: NonNullable<ScreeningGuildSettings["policies"]>,
+  ) {
+    const table = screeningGuildsInAppPublic;
+    const [row] = await this.db
+      .update(table)
+      .set({ policies })
+      .where(unchanged(expected))
+      .returning();
+    await this.refreshAfterWrite((snapshot) => {
+      if (row) snapshot.set(expected.guildId, toSettings(row));
+    });
+    return !!row;
   }
 
   private async write(

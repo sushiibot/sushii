@@ -41,6 +41,7 @@ function toVerdict(row: VerdictRow): ScreeningVerdict {
     userId: row.userId.toString(),
     messageId: row.messageId.toString(),
     kind: row.kind,
+    ...(row.automation ? { automation: row.automation } : {}),
     scores: row.scores ?? null,
     categories: row.categories ?? null,
     topRule: row.topRule ?? null,
@@ -183,6 +184,7 @@ export class DrizzleScreeningVerdictRepository
       .from(verdicts)
       .where(
         and(
+          isNull(verdicts.automation),
           eq(verdicts.kind, "text"),
           eq(verdicts.guildId, BigInt(guildId)),
           eq(verdicts.userId, BigInt(userId)),

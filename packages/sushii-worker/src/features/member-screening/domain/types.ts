@@ -7,7 +7,35 @@ export const SCREENING_RULE_IDS = [
   "harassment",
   "underage",
 ] as const;
-export type ScreeningRuleId = (typeof SCREENING_RULE_IDS)[number];
+export type ScreeningRuleId =
+  | (typeof SCREENING_RULE_IDS)[number]
+  | `c_${string}`;
+
+export interface RuleThresholds {
+  review: number | null;
+  delete: number | null;
+  timeout: number | null;
+}
+
+interface PolicyRule {
+  id: ScreeningRuleId;
+  prompt?: string;
+  name?: string;
+}
+
+// Existing guilds retain the original JSON shape until the next rule edit.
+export type ScreeningPolicy = PolicyRule &
+  (
+    | { thresholds: RuleThresholds }
+    | { action: keyof RuleThresholds; threshold: number }
+  );
+
+export interface ScreeningAction {
+  id: ScreeningRuleId;
+  name?: string;
+  action: "delete" | "timeout";
+  threshold: number;
+}
 
 export const IGNORE_REASONS = [
   "too_minor",
@@ -43,6 +71,8 @@ export interface JudgedLine {
 }
 
 export interface JudgedText {
+  labels?: Record<string, string>;
+  reviewedLabels?: string[];
   context: JudgedLine[];
   target: JudgedLine[];
   automod?: { rule: string; keyword: string | null };
@@ -84,6 +114,7 @@ export interface ScreeningVerdict {
   outcomeAction: string | null;
   ignoreReason: IgnoreReason | null;
   outcomeAt: Date | null;
+  automation?: string | null;
   messageDeleted: boolean;
   createdAt: Date;
 }
@@ -125,6 +156,7 @@ export interface ScreeningGuildSettings {
   maxMessages: number;
   /** ...or this many hours since join, whichever comes first. */
   windowHours: number;
+  policies?: ScreeningPolicy[];
   reviewThreshold: number;
   /** null = every rule not marked optIn. */
   rules: ScreeningRuleId[] | null;

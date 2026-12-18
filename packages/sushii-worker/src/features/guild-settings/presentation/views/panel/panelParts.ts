@@ -102,7 +102,7 @@ export interface RowSpec {
   accessory: ButtonBuilder;
 }
 
-export function rowSection(spec: RowSpec): SectionBuilder {
+export function rowText(spec: Omit<RowSpec, "accessory">) {
   const head = withIcon(
     spec.icon,
     spec.value !== undefined
@@ -115,10 +115,11 @@ export function rowSection(spec: RowSpec): SectionBuilder {
     ...(spec.details ?? []).filter((d) => !!d),
   ];
 
+  return new TextDisplayBuilder().setContent(lines.join("\n"));
+}
+export function rowSection(spec: RowSpec): SectionBuilder {
   return new SectionBuilder()
-    .addTextDisplayComponents(
-      new TextDisplayBuilder().setContent(lines.join("\n")),
-    )
+    .addTextDisplayComponents(rowText(spec))
     .setButtonAccessory(spec.accessory);
 }
 
