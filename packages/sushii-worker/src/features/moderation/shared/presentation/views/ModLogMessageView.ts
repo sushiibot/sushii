@@ -111,7 +111,7 @@ export interface ModLogMessageInput {
   suggestProofButtonId?: string | null;
   /** The DM carried the server's custom text for this action from `/settings`. */
   dmIncludedServerText?: boolean;
-  /** Swaps the reason's button row for the in-place Delete DM confirmation. */
+  /** Swaps the case action row for the in-place Delete DM confirmation. */
   confirmDeleteDm?: boolean;
   /** Shown as the executor when the case has none, e.g. the bot's own ID. */
   fallbackExecutorId?: string | null;
@@ -326,7 +326,7 @@ function reasonLabel(type: ActionType): "reason" | "note" {
   return type === ActionType.Note ? "note" : "reason";
 }
 
-function buildReasonRow(
+function buildCaseActionRow(
   input: ModLogMessageInput,
 ): ActionRowBuilder<ButtonBuilder> {
   const { moderationCase, emojis } = input;
@@ -347,6 +347,24 @@ function buildReasonRow(
           emojis.message_edit,
         ),
   );
+
+  row.addComponents(
+    addProofButton([moderationCase.caseId], emojis).setStyle(
+      ButtonStyle.Secondary,
+    ),
+  );
+  if (
+    input.suggestProofButtonId &&
+    (input.proofs ?? []).every((proof) => proof.source === "suggestion")
+  ) {
+    row.addComponents(
+      new ButtonBuilder()
+        .setStyle(ButtonStyle.Secondary)
+        .setLabel("Suggested proof")
+        .setEmoji("💡")
+        .setCustomId(input.suggestProofButtonId),
+    );
+  }
 
   const deleteDmId = hasLiveDm(moderationCase)
     ? buildModLogDeleteDmButtonId(moderationCase)
@@ -384,9 +402,7 @@ function buildReasonText(input: ModLogMessageInput): string {
   const label = reasonLabel(moderationCase.actionType);
   const lines = [
     buildReasonHeading(input),
-    moderationCase.reason
-      ? moderationCase.reason.value
-      : `-# No ${label} yet. Set one so the case history explains this action.`,
+    moderationCase.reason ? moderationCase.reason.value : `-# No ${label} yet.`,
   ];
 
   // Only worth showing when someone other than the moderator wrote the reason.
@@ -418,9 +434,7 @@ function buildProofText(input: ModLogMessageInput): string {
   const proofs = input.proofs ?? [];
   const lines = [proofHeading(emojis)];
   if (proofs.length === 0 && !input.moreProofUrl) {
-    lines.push(
-      "-# None yet. Add screenshots, message links or context for other mods.",
-    );
+    lines.push("-# No proof yet.");
   }
   for (const proof of proofs) {
     lines.push(proofEntryText(proof, emojis));
@@ -499,40 +513,11 @@ export function buildModLogMessage(input: ModLogMessageInput): ModLogMessage {
       new TextDisplayBuilder().setContent(buildReasonText(input)),
     );
 
-  if (confirm) {
-    container
-      .addTextDisplayComponents(confirm.prompt)
-      .addActionRowComponents(confirm.row);
-  } else {
-    container.addActionRowComponents(buildReasonRow(input));
-  }
+  container.addTextDisplayComponents(
+    new TextDisplayBuilder().setContent(buildProofText(input)),
+  );
 
   const proofs = input.proofs ?? [];
-  container
-    .addSeparatorComponents(separator())
-    .addSectionComponents(
-      new SectionBuilder()
-        .addTextDisplayComponents(
-          new TextDisplayBuilder().setContent(buildProofText(input)),
-        )
-        .setButtonAccessory(addProofButton([moderationCase.caseId], emojis)),
-    );
-
-  if (
-    input.suggestProofButtonId &&
-    proofs.every((proof) => proof.source === "suggestion")
-  ) {
-    container.addActionRowComponents(
-      new ActionRowBuilder<ButtonBuilder>().addComponents(
-        new ButtonBuilder()
-          .setStyle(ButtonStyle.Secondary)
-          .setLabel("Suggested proof")
-          .setEmoji("💡")
-          .setCustomId(input.suggestProofButtonId),
-      ),
-    );
-  }
-
   const media = proofMediaUrls(proofs);
   if (media.length > 0) {
     container.addMediaGalleryComponents(
@@ -547,6 +532,15 @@ export function buildModLogMessage(input: ModLogMessageInput): ModLogMessage {
     container.addTextDisplayComponents(
       new TextDisplayBuilder().setContent(links.join("\n")),
     );
+  }
+
+  container.addSeparatorComponents(separator());
+  if (confirm) {
+    container
+      .addTextDisplayComponents(confirm.prompt)
+      .addActionRowComponents(confirm.row);
+  } else {
+    container.addActionRowComponents(buildCaseActionRow(input));
   }
 
   // Timestamps render as a full-size pill even in small text, so it sits last like a footer.
