@@ -20,6 +20,14 @@ export type {
   SettingsToggleTarget,
 } from "../../domain/SettingsTargets";
 
+export const AUTOMOD_FEATURES = [
+  "screening",
+  "scam",
+  "spam",
+  "ip-grabbers",
+] as const;
+export type AutomodFeature = (typeof AUTOMOD_FEATURES)[number];
+
 const PREFIX = "settings";
 const NONCE_LENGTH = 8;
 
@@ -48,6 +56,8 @@ function isOneOf<T extends string>(
 }
 
 export const settingsIds = {
+  automod: `${PREFIX}:automod`,
+  navigation: `${PREFIX}:navigate`,
   tab(tab: SettingsTab): string {
     return `${PREFIX}:tab:${tab}`;
   },

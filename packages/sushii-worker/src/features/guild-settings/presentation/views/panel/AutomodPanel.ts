@@ -1,11 +1,14 @@
-import { ActionRowBuilder, ButtonBuilder, ButtonStyle } from "discord.js";
-import type { ContainerBuilder } from "discord.js";
+import {
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  type ContainerBuilder,
+  StringSelectMenuBuilder,
+} from "discord.js";
 
 import type { RowState } from "@/features/guild-settings/application/SettingsStatus";
-import type { IpGrabberSettingsState } from "@/features/ip-grabber-links/application/IpGrabberSettingsPort";
-import { IP_GRABBER_PROVIDERS } from "@/features/ip-grabber-links/domain/providers";
-import type { ScreeningSettingsState } from "@/features/member-screening/application/ScreeningSettingsPort";
 
+import { type AutomodFeature, settingsIds } from "../../session/settingsIds";
 import {
   attentionDetail,
   channelMention,
@@ -15,184 +18,199 @@ import {
   rowText,
   smallText,
   statusIcon,
+  text,
   toggleButton,
 } from "./panelParts";
 import type { PanelInput } from "./panelTypes";
 
-function screeningValue(
-  state: RowState,
-  screening: ScreeningSettingsState,
-): string {
-  if (state.kind === "off" || !screening.logChannelId) {
-    return "Off";
-  }
+const features = {
+  screening: ["Member screening", "Check first messages and avatars."],
+  scam: ["Scam images", "Match uploads against known scams."],
+  spam: ["Cross-channel spam", "Catch identical posts in 3+ channels."],
+  "ip-grabbers": ["IP grabber links", "Flag links that track IP addresses."],
+} satisfies Record<AutomodFeature, [string, string]>;
 
-  const avatars = screening.checkAvatars ? " · checks avatars" : "";
-  return `Reviews in ${channelMention(screening.logChannelId)}${avatars}`;
+export function availableFeatures(input: PanelInput): AutomodFeature[] {
+  const keys: AutomodFeature[] = [];
+  if (input.screening && input.status.automod.screening) {
+    keys.push("screening");
+  }
+  keys.push("scam", "spam");
+  if (input.ipGrabbers && input.status.automod.ipGrabbers) {
+    keys.push("ip-grabbers");
+  }
+  return keys;
 }
 
-// DiscordModLogService only posts while the mod log is on.
-function modLogNote(input: PanelInput): string {
-  const state = input.status.logging.modlog;
-  const channelId = input.config.loggingSettings.modLogChannel;
-  if (state.kind === "on" && channelId) {
-    return `Actions are always logged in ${channelMention(channelId)}`;
+function directory(container: ContainerBuilder, input: PanelInput) {
+  const states = input.status.automod;
+  const menu = new StringSelectMenuBuilder()
+    .setCustomId(settingsIds.automod)
+    .setPlaceholder("Choose a feature to configure")
+    .setDisabled(input.expired);
+  const lines = availableFeatures(input).map((key) => {
+    const state = key === "ip-grabbers" ? states.ipGrabbers : states[key];
+    const [label, description] = features[key];
+    const status =
+      state?.kind === "attention"
+        ? "Needs attention"
+        : state?.kind === "on"
+          ? "On"
+          : "Off";
+    menu.addOptions({ label, value: key, description: status });
+    return `**${label}** · ${status}\n${description}`;
+  });
+  if (
+    states.alerts.kind === "attention" &&
+    (states.scam.kind === "on" || states.spam.kind === "on")
+  ) {
+    lines.push("⚠️ Fix alerts under Scam images or Cross-channel spam.");
   }
-  if (state.kind === "attention") {
-    return "Actions aren't logged until your mod log is fixed";
-  }
-  return "Actions are logged in your mod log when it's on";
-}
-
-function ipGrabberValue(
-  state: RowState,
-  ipGrabbers: IpGrabberSettingsState,
-): string {
-  if (state.kind === "attention") {
-    return ipGrabbers.problem === "rule_missing"
-      ? "Rule was deleted"
-      : `Can't update **${ipGrabbers.ruleName ?? "the rule"}**`;
-  }
-  if (state.kind === "off" || !ipGrabbers.ruleId) {
-    return "Off";
-  }
-
-  const domains = ipGrabbers.keywordCount === 1 ? "domain" : "domains";
-  return `Blocks ${ipGrabbers.keywordCount} ${domains} in **${ipGrabbers.ruleName ?? "your rule"}**`;
-}
-
-function ipGrabberDetail(ipGrabbers: IpGrabberSettingsState): string | null {
-  if (!ipGrabbers.ruleId) {
-    return null;
-  }
-
-  const names = ipGrabbers.providers
-    .map((id) => IP_GRABBER_PROVIDERS[id].name)
-    .join(", ");
-  const synced = ipGrabbers.lastSyncedAt
-    ? ` · synced <t:${Math.floor(ipGrabbers.lastSyncedAt.getTime() / 1000)}:R>`
-    : "";
-  return names ? `${names}${synced}` : null;
+  container.addTextDisplayComponents(text(lines.join("\n\n")));
+  container.addActionRowComponents(
+    new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(menu),
+  );
 }
 
 export function addAutomodPanel(
   container: ContainerBuilder,
   input: PanelInput,
 ): void {
+  const { screening, ipGrabbers, expired, emojis } = input;
   const mod = input.config.moderationSettings;
   const states = input.status.automod;
-  const icon = (state: RowState): string =>
-    statusIcon(input.emojis, state.kind);
-  // Settings with no on/off of their own only flag problems.
-  const attentionOnlyIcon = (state: RowState): string =>
-    state.kind === "attention" ? icon(state) : "";
+  const warning = (state: RowState, channelId: string | null) =>
+    state.kind === "attention"
+      ? smallText(attentionDetail(state.problem, channelId))
+      : null;
 
-  // Headings only matter once Discord AutoMod settings share the tab.
-  const showIpGrabbers = !!(input.ipGrabbers && states.ipGrabbers);
-
-  const scamOn = states.scam.kind === "on";
-  container.addSectionComponents(
-    rowSection({
-      heading: showIpGrabbers
-        ? `**sushii automod**\n${smallText("Checks sushii runs itself")}\n`
-        : undefined,
-      icon: icon(states.scam),
-      name: "Scam images",
-      value: scamOn ? "Times out on a match" : "Off",
-      accessory: toggleButton("scam", scamOn, input.expired),
-    }),
-  );
-
-  const spamOn = states.spam.kind === "on";
-  container.addSectionComponents(
-    rowSection({
-      icon: icon(states.spam),
-      name: "Spam",
-      value: spamOn ? "Times out cross-channel spam" : "Off",
-      accessory: toggleButton("spam", spamOn, input.expired),
-    }),
-  );
-
-  if (input.screening && states.screening) {
+  const key = input.automodFeature;
+  if (!key || !availableFeatures(input).includes(key)) {
+    directory(container, input);
+    return;
+  }
+  if (key === "screening" && screening && states.screening) {
     const state = states.screening;
+    const broken = state.kind === "attention";
+    const active = screening.enabled && !!screening.logChannelId;
     container.addTextDisplayComponents(
       rowText({
-        icon: icon(state),
+        icon: statusIcon(emojis, state.kind),
         name: "Member screening",
-        value: screeningValue(state, input.screening),
+        value: broken ? "Needs attention" : active ? "On" : "Off",
         details: [
-          state.kind === "attention"
-            ? smallText(
-                attentionDetail(state.problem, input.screening.logChannelId),
-              )
-            : null,
+          broken && state.problem.kind === "missing_channel"
+            ? null
+            : active && screening.logChannelId
+              ? `Reviews in ${channelMention(screening.logChannelId)}${screening.checkAvatars ? " · Avatars on" : ""}`
+              : "Choose a review channel to enable rules.",
+          warning(state, null),
         ],
       }),
     );
-    const controls = new ActionRowBuilder<ButtonBuilder>().addComponents(
-      editButton("screening", input.expired).setLabel("Screening settings"),
-    );
-    if (input.screening.enabled)
+    const controls = new ActionRowBuilder<ButtonBuilder>();
+    if (active) {
       controls.addComponents(
         new ButtonBuilder()
           .setCustomId("/screening/rules")
-          .setLabel("Screening rules")
-          .setStyle(ButtonStyle.Secondary)
-          .setDisabled(input.expired),
+          .setLabel("Edit rules")
+          .setStyle(broken ? ButtonStyle.Secondary : ButtonStyle.Primary)
+          .setDisabled(expired),
       );
+    }
+    controls.addComponents(
+      editButton("screening", expired)
+        .setLabel(
+          broken
+            ? "Fix channel"
+            : active
+              ? "Channel & avatars"
+              : "Set up screening",
+        )
+        .setStyle(
+          active && !broken ? ButtonStyle.Secondary : ButtonStyle.Primary,
+        ),
+    );
     container.addActionRowComponents(controls);
-  } else {
-    container.addSeparatorComponents(divider());
+    return;
   }
 
-  const exemptRoles = mod.automodExemptRoleIds;
-  container.addSectionComponents(
-    rowSection({
-      icon: attentionOnlyIcon(states.exempt),
-      name: "Exempt roles",
-      value:
-        exemptRoles.length > 0
-          ? exemptRoles.map((id) => `<@&${id}>`).join(", ")
-          : "Not set",
-      details: [smallText("Skipped by scam images and spam")],
-      accessory: editButton("exempt", input.expired),
-    }),
-  );
-
-  const alertsChannelId = mod.automodAlertsChannelId;
-  container.addSectionComponents(
-    rowSection({
-      icon: attentionOnlyIcon(states.alerts),
-      name: "Alerts channel",
-      value: alertsChannelId ? channelMention(alertsChannelId) : "Not set",
-      details: [
-        states.alerts.kind === "attention"
-          ? smallText(attentionDetail(states.alerts.problem, alertsChannelId))
-          : null,
-        smallText(modLogNote(input)),
-      ],
-      accessory: editButton("alerts", input.expired),
-    }),
-  );
-
-  if (input.ipGrabbers && states.ipGrabbers) {
+  if (key === "ip-grabbers" && ipGrabbers && states.ipGrabbers) {
     const state = states.ipGrabbers;
-    const detail = ipGrabberDetail(input.ipGrabbers);
-    container.addSeparatorComponents(divider());
+    const count = ipGrabbers.keywordCount;
+
     container.addSectionComponents(
       rowSection({
-        heading: `**Discord AutoMod**\n${smallText("Lists sushii keeps up to date in your own AutoMod rules. Exemptions and alerts are set in Server Settings → AutoMod.")}\n`,
-        icon: icon(state),
+        icon: statusIcon(emojis, state.kind),
         name: "IP grabber links",
-        value: ipGrabberValue(state, input.ipGrabbers),
+        value:
+          state.kind === "on"
+            ? `${count} ${count === 1 ? "domain" : "domains"}`
+            : state.kind === "off"
+              ? "Off"
+              : "Needs attention",
         details: [
-          state.kind === "attention"
-            ? smallText(attentionDetail(state.problem, null))
-            : null,
-          state.kind === "on" && detail ? smallText(detail) : null,
+          warning(state, null) ?? smallText("Managed in Discord AutoMod"),
         ],
-        accessory: editButton("ip-grabbers", input.expired),
+        accessory: editButton("ip-grabbers", expired),
       }),
     );
+    return;
   }
+
+  if (key !== "scam" && key !== "spam") {
+    return;
+  }
+  const state = states[key];
+  const on = state.kind === "on";
+  container.addSectionComponents(
+    rowSection({
+      icon: statusIcon(emojis, state.kind),
+      name: features[key][0],
+      value: on ? "On" : "Off",
+      accessory: toggleButton(key, on, expired),
+    }),
+  );
+  container.addTextDisplayComponents(
+    text(
+      key === "scam"
+        ? "Delete known scam images and time out the sender for 10 minutes."
+        : "When someone posts the same message in 3 or more channels within a minute, delete the copies and time them out for 10 minutes.",
+    ),
+  );
+  container.addSeparatorComponents(divider());
+  const roles = mod.automodExemptRoleIds;
+  const alerts = mod.automodAlertsChannelId;
+  const deleted =
+    states.alerts.kind === "attention" &&
+    states.alerts.problem.kind === "missing_channel";
+  const log = input.status.logging.modlog;
+  const logWarning =
+    log.kind === "attention"
+      ? "Fix the mod log to record actions."
+      : log.kind === "off" &&
+          (states.scam.kind === "on" || states.spam.kind === "on")
+        ? "Mod log off · Actions aren’t recorded."
+        : null;
+  container.addTextDisplayComponents(
+    text(
+      [
+        "**Shared by scam images and spam**",
+        `**Exempt roles** · ${roles.length || "None"}`,
+        `**Alerts** · ${deleted ? "Channel deleted" : alerts ? channelMention(alerts) : "Off"}`,
+        deleted
+          ? smallText("Pick a new alerts channel.")
+          : warning(states.alerts, alerts),
+        logWarning ? smallText(logWarning) : null,
+      ]
+        .filter(Boolean)
+        .join("\n"),
+    ),
+  );
+  container.addActionRowComponents(
+    new ActionRowBuilder<ButtonBuilder>().addComponents(
+      editButton("exempt", expired).setLabel("Exempt roles"),
+      editButton("alerts", expired).setLabel("Alerts channel"),
+    ),
+  );
 }

@@ -6,13 +6,15 @@ import {
   ContainerBuilder,
   MessageFlags,
   SectionBuilder,
+  StringSelectMenuBuilder,
+  StringSelectMenuOptionBuilder,
 } from "discord.js";
 
 import Color from "@/utils/colors";
 
 import type { SettingsTab } from "../../session/settingsIds";
 import { SETTINGS_TABS, settingsIds } from "../../session/settingsIds";
-import { addAutomodPanel } from "./AutomodPanel";
+import { addAutomodPanel, availableFeatures } from "./AutomodPanel";
 import { addLoggingPanel } from "./LoggingPanel";
 import { addModerationPanel } from "./ModerationPanel";
 import { addOverviewPanel } from "./OverviewPanel";
@@ -30,7 +32,7 @@ const TAB_LABELS: Record<SettingsTab, string> = {
   overview: "Overview",
   logging: "Logging",
   moderation: "Moderation",
-  automod: "Automod",
+  automod: "AutoMod",
   welcome: "Welcome",
 };
 
@@ -47,31 +49,29 @@ const FOOTER_TEXT =
 const EXPIRED_FOOTER_TEXT =
   "-# Expired after 5 minutes idle. Run `/settings` again to make changes.";
 
-function tabRow(input: PanelInput): ActionRowBuilder<ButtonBuilderType> {
-  const row = new ActionRowBuilder<ButtonBuilderType>();
-
+function tabRow(input: PanelInput) {
+  const select = new StringSelectMenuBuilder()
+    .setCustomId(settingsIds.navigation)
+    .setPlaceholder("Choose settings")
+    .setDisabled(input.expired);
   for (const tab of SETTINGS_TABS) {
-    const active = tab === input.tab;
-    const button = new ButtonBuilder()
-      .setCustomId(settingsIds.tab(tab))
+    const option = new StringSelectMenuOptionBuilder()
       .setLabel(TAB_LABELS[tab])
-      .setStyle(
-        active && !input.expired ? ButtonStyle.Primary : ButtonStyle.Secondary,
-      )
-      .setDisabled(input.expired || active);
-
+      .setValue(settingsIds.tab(tab))
+      .setDefault(tab === input.tab);
     const category = TAB_EMOJIS[tab];
-    const emojiName =
-      category && input.status.tabAttention[tab] ? "warning" : category;
+    const warning = category && input.status.tabAttention[tab];
+    const emojiName = warning ? "warning" : category;
     const emoji = emojiName ? emojiOrEmpty(input.emojis, emojiName) : "";
     if (emoji) {
-      button.setEmoji(emoji);
+      option.setEmoji(emoji);
     }
-
-    row.addComponents(button);
+    if (warning) {
+      option.setDescription("Needs attention");
+    }
+    select.addOptions(option);
   }
-
-  return row;
+  return new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(select);
 }
 
 function addPage(container: ContainerBuilder, input: PanelInput): void {
@@ -106,11 +106,37 @@ export function buildSettingsPanel(
     input.status.tabAttention[input.tab] ? Color.Warning : Color.Info,
   );
 
-  container.addActionRowComponents(tabRow(input));
-  container.addSeparatorComponents(divider());
+  const detail =
+    input.tab === "automod" &&
+    input.automodFeature &&
+    availableFeatures(input).includes(input.automodFeature);
+  if (!detail) {
+    container.addActionRowComponents(tabRow(input));
+    container.addSeparatorComponents(divider());
+  }
 
   addPage(container, input);
 
+  const payload = {
+    components: [container],
+    flags: MessageFlags.IsComponentsV2 as const,
+    allowedMentions: { parse: [] as [] },
+  };
+  if (input.tab === "automod" && !input.expired) {
+    if (detail) {
+      const nav = new ActionRowBuilder<ButtonBuilder>().addComponents(
+        new ButtonBuilder()
+          .setCustomId(settingsIds.automod)
+          .setLabel("Back to AutoMod")
+          .setStyle(ButtonStyle.Secondary),
+      );
+      if (footerAccessory) {
+        nav.addComponents(footerAccessory);
+      }
+      container.addActionRowComponents(nav);
+    }
+    return payload;
+  }
   container.addSeparatorComponents(divider());
   const footer = text(input.expired ? EXPIRED_FOOTER_TEXT : FOOTER_TEXT);
   if (footerAccessory) {
@@ -123,9 +149,5 @@ export function buildSettingsPanel(
     container.addTextDisplayComponents(footer);
   }
 
-  return {
-    components: [container],
-    flags: MessageFlags.IsComponentsV2,
-    allowedMentions: { parse: [] },
-  };
+  return payload;
 }

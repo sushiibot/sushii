@@ -48,7 +48,13 @@ function mayEdit(i: MessageComponentInteraction | ModalSubmitInteraction) {
 }
 const denied =
   "Screening rules require Manage Server, Manage Messages and Timeout Members.";
-const stale = "Screening settings changed or expired. Reopen Screening rules.";
+const ownerOnly = {
+  content:
+    "Only the person who ran `/settings` can use this panel. Run `/settings` to open your own.",
+  flags: MessageFlags.Ephemeral as const,
+};
+const stale =
+  "Rules panel closed. Run `/settings` → AutoMod → Edit rules to reopen.";
 
 export class ScreeningRulesButtonHandler extends ButtonHandler {
   readonly customIDMatch = match("/screening/rules");
@@ -65,6 +71,10 @@ export class ScreeningRulesButtonHandler extends ButtonHandler {
   async handleInteraction(start: ButtonInteraction) {
     if (!start.inCachedGuild() || !mayEdit(start)) {
       await start.reply({ content: denied, flags: MessageFlags.Ephemeral });
+      return;
+    }
+    if (start.message.interactionMetadata?.user.id !== start.user.id) {
+      await start.reply(ownerOnly);
       return;
     }
     const guildId = start.guildId;
@@ -84,7 +94,7 @@ export class ScreeningRulesButtonHandler extends ButtonHandler {
     let busy = false;
     const current = () =>
       state.editor ? withRule(saved, state.editor) : saved;
-    const render = () => rulesPanel(current(), state);
+    const render = () => rulesPanel(current(), state, start.user.id);
     const edit = async (
       policy: EditableRule,
       original = state.editor?.original,
@@ -98,7 +108,7 @@ export class ScreeningRulesButtonHandler extends ButtonHandler {
     };
     const response = await start.reply({
       ...render(),
-      flags: MessageFlags.Ephemeral | MessageFlags.IsComponentsV2,
+      flags: MessageFlags.IsComponentsV2,
       withResponse: true,
     });
     const msg = response.resource?.message;
@@ -108,7 +118,20 @@ export class ScreeningRulesButtonHandler extends ButtonHandler {
     let latest: MessageComponentInteraction | ModalSubmitInteraction = start;
     const collector = msg.createMessageComponentCollector({
       idle: 10 * 60_000,
-      filter: (i) => i.user.id === start.user.id,
+      filter: async (i) => {
+        if (i.user.id === start.user.id) {
+          return true;
+        }
+        await i
+          .reply(ownerOnly)
+          .catch((err) =>
+            this.logger.debug(
+              { err },
+              "Could not reject screening interaction",
+            ),
+          );
+        return false;
+      },
     });
     collector.on("end", () => {
       void latest

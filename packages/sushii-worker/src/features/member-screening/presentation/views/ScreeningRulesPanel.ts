@@ -145,27 +145,43 @@ function overview(panel: ContainerBuilder, settings: ActiveScreeningSettings) {
   }
 }
 
+function actionHint(key: RuleAction, value: number) {
+  if (key === "review") {
+    return undefined;
+  }
+  if (value === 100) {
+    return "Only act on the model’s highest possible score.";
+  }
+  if (value === 90) {
+    return "Broader coverage · Include scores from 90% to 94%.";
+  }
+  if (value === 95) {
+    return "More selective · Skip scores below 95%.";
+  }
+  return "Previously saved threshold";
+}
+
 function picker(
   settings: ActiveScreeningSettings,
   key: RuleAction,
-  current: number | null,
+  editor: RuleEditor,
 ) {
+  const current = editor.policy.thresholds[key];
   const min = minimum(settings, key);
   const values =
-    key === "review"
-      ? [min, 75, 80, 85, 90, 95, 99, 100]
-      : Array.from({ length: 101 - min }, (_, i) => min + i);
-  if (
-    current !== null &&
-    Number.isInteger(Number((100 * current).toFixed(8)))
-  ) {
-    values.push(Math.round(current * 100));
+    key === "review" ? [min, 75, 80, 85, 90, 95, 100] : [90, 95, 100];
+  // Keep a previously saved threshold available for undo, without rounding it.
+  for (const value of [current, editor.original?.thresholds[key]]) {
+    if (value != null && Number.isInteger(Number((100 * value).toFixed(8)))) {
+      values.push(Math.round(value * 100));
+    }
   }
   const options = [...new Set(values.filter((v) => v >= min))]
     .sort((a, b) => a - b)
     .map((v) => ({
       value: String(v),
       label: line(key, v / 100),
+      description: actionHint(key, v),
       default: current === v / 100,
     }));
   const select = new StringSelectMenuBuilder()
@@ -279,11 +295,11 @@ function editorView(
     .addSeparatorComponents(divider())
     .addTextDisplayComponents(
       text(
-        "**Minimum confidence**\n-# Each action runs when the score reaches its threshold.",
+        "**Minimum confidence**\n-# Start with review only. Higher thresholds catch fewer messages.",
       ),
     );
   for (const k of actionKeys) {
-    panel.addActionRowComponents(picker(settings, k, t[k]));
+    panel.addActionRowComponents(picker(settings, k, editor));
   }
   panel.addTextDisplayComponents(text(historyLine(editor)));
   const changed = dirty(editor);
@@ -305,10 +321,10 @@ function editorView(
     );
   }
   if (policy.prompt) {
-    (changed ? nav : actions).push(button("wording", "Edit wording"));
+    nav.push(button("wording", "Edit wording"));
   }
   if (original?.prompt && !changed) {
-    nav.push(button("remove", "Remove rule", ButtonStyle.Danger));
+    actions.push(button("remove", "Remove rule", ButtonStyle.Danger));
   }
   panel.addActionRowComponents(row(...actions), row(...nav));
 }
@@ -373,9 +389,7 @@ function testView(
   });
   panel
     .addTextDisplayComponents(
-      text(
-        `## ${outcome}\n**Test only · No action taken**\n${draft}${quote(test.sample)}`,
-      ),
+      text(`## ${outcome}\n**Test only · No action taken**\n${draft}`),
     )
     .addSeparatorComponents(divider())
     .addTextDisplayComponents(text(lines.join("\n") || "No rules configured."));
@@ -401,6 +415,7 @@ function testView(
 export function rulesPanel(
   settings: ActiveScreeningSettings,
   state: RulePanelState = {},
+  ownerId?: string,
 ) {
   const { editor, note, test, confirm, correction } = state;
   const panel = new ContainerBuilder().setAccentColor(
@@ -437,6 +452,11 @@ export function rulesPanel(
   } else {
     overview(panel, settings);
   }
+  if (ownerId) {
+    panel.addTextDisplayComponents(
+      text(`-# Only <@${ownerId}> can edit · Drafts visible to this channel.`),
+    );
+  }
   return { components: [panel], allowedMentions: { parse: [] as [] } };
 }
 function field(
@@ -471,7 +491,7 @@ export function testModal(previous?: string) {
       previous,
       "Paste a message to check all rules.",
     ).setDescription(
-      "No actions or chat history. One test per 15 seconds, up to 20 per server each UTC day.",
+      "Results are public. Sample hidden. One test per 15 seconds, up to 20 per server each UTC day.",
     ),
   );
 }
@@ -488,7 +508,9 @@ export function ruleModal(
       400,
       p?.prompt,
       "Flag sexist insults comparing women to horses. Allow riding discussions and reports of abuse.",
-    ).setDescription("Describe what to flag and what to allow."),
+    ).setDescription(
+      "Describe what to flag and allow. Everyone in this channel can see the draft.",
+    ),
   );
 }
 export function exactModal(settings: ActiveScreeningSettings) {

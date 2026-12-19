@@ -45,11 +45,17 @@ import {
 } from "../modals/settingsModals";
 import { openSettingsModal } from "../session/openSettingsModal";
 import type {
+  AutomodFeature,
   SettingsEditTarget,
   SettingsTab,
   SettingsToggleTarget,
 } from "../session/settingsIds";
-import { isSettingsId, parseSettingsId } from "../session/settingsIds";
+import {
+  AUTOMOD_FEATURES,
+  isSettingsId,
+  parseSettingsId,
+  settingsIds,
+} from "../session/settingsIds";
 import { checkChannelHealth } from "../utils/ChannelHealth";
 import {
   PANEL_EMOJI_NAMES,
@@ -90,6 +96,7 @@ type CommandInteraction = ChatInputCommandInteraction<"cached">;
 interface PanelSession {
   interaction: CommandInteraction;
   tab: SettingsTab;
+  automodFeature?: AutomodFeature;
   collector: { readonly ended: boolean; resetTimer(): void };
   /** What the user last saw; Edit builds and parses modals from it so it can showModal without I/O. */
   ctx: ModalContext;
@@ -220,6 +227,7 @@ export default class SettingsCommand extends SlashCommandHandler {
     interaction: CommandInteraction,
     tab: SettingsTab,
     expired: boolean,
+    automodFeature?: AutomodFeature,
   ): Promise<{ payload: PanelPayload; ctx: ModalContext }> {
     const [ctx, emojis] = await Promise.all([
       this.loadContext(interaction.guild),
@@ -229,6 +237,7 @@ export default class SettingsCommand extends SlashCommandHandler {
     const payload = buildSettingsPanel(
       {
         tab,
+        automodFeature,
         ...ctx,
         emojis,
         expired,
@@ -254,6 +263,7 @@ export default class SettingsCommand extends SlashCommandHandler {
       session.interaction,
       session.tab,
       expired,
+      session.automodFeature,
     );
     session.ctx = ctx;
     return payload;
@@ -261,7 +271,7 @@ export default class SettingsCommand extends SlashCommandHandler {
 
   private async sendInternalError(
     i:
-      | ButtonInteraction<"cached">
+      | MessageComponentInteraction<"cached">
       | ModalMessageModalSubmitInteraction<"cached">,
   ): Promise<void> {
     const traceId = opentelemetry.trace.getActiveSpan()?.spanContext().traceId;
@@ -329,7 +339,7 @@ export default class SettingsCommand extends SlashCommandHandler {
           "Failed to handle settings interaction",
         );
         // Replied means the edit modal opened; its submit reports its own failure.
-        if (i.inCachedGuild() && i.isButton() && !i.replied) {
+        if (i.inCachedGuild() && !i.replied) {
           await this.sendInternalError(i);
         }
       }
@@ -378,23 +388,48 @@ export default class SettingsCommand extends SlashCommandHandler {
     session: PanelSession,
     i: MessageComponentInteraction,
   ): Promise<void> {
-    const parsed = parseSettingsId(i.customId);
+    if (
+      session.tab === "automod" &&
+      i.customId === settingsIds.automod &&
+      i.inCachedGuild()
+    ) {
+      if (i.isStringSelectMenu()) {
+        const feature = AUTOMOD_FEATURES.find((key) => key === i.values[0]);
+        if (!feature) {
+          throw new Error("Unexpected AutoMod feature");
+        }
+        session.automodFeature = feature;
+      } else if (i.isButton()) {
+        session.automodFeature = undefined;
+      } else {
+        throw new Error("Unexpected AutoMod control");
+      }
+      await i.update(await this.renderSession(session, false));
+      return;
+    }
+    const navigating =
+      i.customId === settingsIds.navigation && i.isStringSelectMenu();
+    const parsed = parseSettingsId(
+      navigating ? (i.values[0] ?? "") : i.customId,
+    );
     if (!parsed || parsed.kind === "modal" || !i.inCachedGuild()) {
       throw new Error("Unexpected settings interaction", {
         cause: { customId: i.customId },
       });
     }
-    if (!i.isButton()) {
-      throw new Error("Settings interaction is not a button", {
+    if (parsed.kind === "tab" && navigating) {
+      session.tab = parsed.tab;
+      session.automodFeature = undefined;
+      await i.update(await this.renderSession(session, false));
+      return;
+    }
+    if (!i.isButton() || parsed.kind === "tab") {
+      throw new Error("Unexpected settings control", {
         cause: { customId: i.customId },
       });
     }
 
     switch (parsed.kind) {
-      case "tab":
-        session.tab = parsed.tab;
-        await i.update(await this.renderSession(session, false));
-        return;
       case "toggle":
         await this.handleToggle(session, i, parsed.target);
         return;

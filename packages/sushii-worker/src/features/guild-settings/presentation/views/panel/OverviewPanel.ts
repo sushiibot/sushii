@@ -139,16 +139,16 @@ export function addOverviewPanel(
   ]);
   const lookupOn = mod.lookup.kind === "on";
 
-  const scamOn = status.automod.scam.kind === "on";
-  const spamOn = status.automod.spam.kind === "on";
-  const automodSummary =
-    scamOn && spamOn
-      ? "Scam images and spam on"
-      : scamOn
-        ? "Scam images on"
-        : spamOn
-          ? "Spam on"
-          : "Off";
+  const filters = [
+    status.automod.scam,
+    status.automod.spam,
+    status.automod.screening,
+    status.automod.ipGrabbers,
+  ].filter((state) => state !== null);
+  const activeFilters = filters.filter((state) => state.kind === "on").length;
+  const automodSummary = activeFilters
+    ? `${activeFilters} of ${filters.length} on`
+    : "Off";
 
   const joinOn = isOnLike(status.welcome.join);
   const leaveOn = isOnLike(status.welcome.leave);
@@ -177,7 +177,7 @@ export function addOverviewPanel(
           dmsOn > 0 || lookupOn,
           `${dmsOn} of 4 DMs on · lookup sharing ${lookupOn ? "on" : "off"}`,
         ),
-        line("automod", "Automod", scamOn || spamOn, automodSummary),
+        line("automod", "AutoMod", activeFilters > 0, automodSummary),
         line("welcome", "Welcome", !!welcomeWhat, welcomeSummary),
       ].join("\n"),
     ),

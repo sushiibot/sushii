@@ -143,8 +143,14 @@ function buildIpGrabbersModal(ctx: ModalContext): ModalBuilder {
       ? new Set(state.providers)
       : new Set(IP_GRABBER_PROVIDER_IDS);
 
-  const note =
-    "-# Lists your keyword rules from Server Settings → AutoMod. Unticking a service removes its keywords; your own keywords are never touched.";
+  const note = [
+    "-# Set actions, alerts and exemptions in Server Settings → AutoMod. Unticking a service removes its keywords; your own keywords are never touched.",
+    state.ruleId && state.lastSyncedAt
+      ? `-# Last synced <t:${Math.floor(state.lastSyncedAt.getTime() / 1000)}:R>`
+      : null,
+  ]
+    .filter(Boolean)
+    .join("\n");
 
   return new ModalBuilder()
     .setCustomId(settingsIds.modal("ip-grabbers"))

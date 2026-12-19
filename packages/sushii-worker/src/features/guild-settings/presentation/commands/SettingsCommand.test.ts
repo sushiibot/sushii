@@ -287,12 +287,16 @@ function createButton(
   });
   const interaction = {
     id: "567890123456789012",
-    customId,
+    customId: customId.startsWith("settings:tab:")
+      ? settingsIds.navigation
+      : customId,
+    values: [customId],
     user: { id: userId },
     guildId: GUILD_ID,
     guild: panel.guild,
     inCachedGuild: () => true,
-    isButton: () => true,
+    isButton: () => !customId.startsWith("settings:tab:"),
+    isStringSelectMenu: () => customId.startsWith("settings:tab:"),
     deferred: false,
     replied: false,
     deferUpdate,
@@ -417,14 +421,17 @@ describe("SettingsCommand", () => {
     expect(footer.custom_id).toBe("feedback/panel/settings.overview");
     const { filter } = panel.createCollector.mock.calls[0][0];
     expect(filter({ customId: footer.custom_id })).toBe(false);
-    expect(filter({ customId: settingsIds.tab("logging") })).toBe(true);
+    expect(filter({ customId: settingsIds.navigation })).toBe(true);
   });
 
-  test("every tab's footer has a Feedback button keyed to that tab", async () => {
+  test("settings footers link to feedback for the selected tab", async () => {
     const panel = startPanel(createCommand(port).command);
     await panel.run();
 
     for (const tab of SETTINGS_TABS) {
+      if (tab === "automod") {
+        continue;
+      }
       const button = createButton(panel, settingsIds.tab(tab));
       await panel.collect(button.interaction);
 
@@ -432,6 +439,32 @@ describe("SettingsCommand", () => {
       expect(footer.custom_id).toBe(`feedback/panel/settings.${tab}`);
       expect(footer.disabled).not.toBe(true);
     }
+  });
+
+  test("AutoMod opens one feature, keeps it after a toggle and returns to the list", async () => {
+    const panel = startPanel(createCommand(port).command);
+    await panel.run();
+    const tab = createButton(panel, settingsIds.tab("automod"));
+    await panel.collect(tab.interaction);
+    const menu = createButton(panel, settingsIds.automod);
+    await panel.collect({
+      ...menu.interaction,
+      isStringSelectMenu: () => true,
+      isButton: () => false,
+      values: ["spam"],
+    } as unknown as MessageComponentInteraction);
+    const detail = json(menu.update.mock.calls[0][0]);
+    expect(detail).toContain(settingsIds.toggle("spam"));
+    expect(detail).not.toContain(settingsIds.toggle("scam"));
+    expect(detail).toContain("feedback/panel/settings.automod");
+    const toggle = createButton(panel, settingsIds.toggle("spam"));
+    await panel.collect(toggle.interaction);
+    expect(json(toggle.update.mock.calls[0][0])).toContain("Back to AutoMod");
+    const back = createButton(panel, settingsIds.automod);
+    await panel.collect(back.interaction);
+    const index = json(back.update.mock.calls[0][0]);
+    expect(index).toContain("Choose a feature");
+    expect(index).not.toContain("settings:toggle");
   });
 
   test("the Feedback button stays enabled on the expired redraw", async () => {
@@ -775,7 +808,7 @@ describe("SettingsCommand", () => {
     expect(panel.editReply).toHaveBeenCalledTimes(1);
     const rendered = json(panel.editReply.mock.calls[0][0]);
     expect(rendered).toContain(EXPIRED_TEXT);
-    expect(rendered).toContain(settingsIds.toggle("spam"));
+    expect(rendered).toContain(settingsIds.automod);
     expect(panel.channelEdit).not.toHaveBeenCalled();
   });
 
@@ -819,7 +852,7 @@ describe("SettingsCommand", () => {
     await panel.collect(tab.interaction);
 
     const rendered = json(tab.update.mock.calls[0][0]);
-    expect(rendered).toContain(settingsIds.toggle("spam"));
+    expect(rendered).toContain(settingsIds.automod);
     expect(rendered).not.toContain(settingsIds.edit("screening"));
   });
 

@@ -219,7 +219,7 @@ function buttons(node: JsonNode): JsonNode[] {
 }
 
 function tabButtons(node: JsonNode): JsonNode[] {
-  return children(children(node)[0]);
+  return children(children(node)[0])[0].options as JsonNode[];
 }
 
 function feedbackButton(): ButtonBuilder {
@@ -229,7 +229,7 @@ function feedbackButton(): ButtonBuilder {
     .setStyle(ButtonStyle.Secondary);
 }
 
-const TABS = "1(2,2,2,2,2)";
+const TABS = "1(3)";
 const SEP = "14";
 const ROW = "9(10,2)";
 const FOOTER = ROW;
@@ -238,7 +238,7 @@ const DESIGN_SHAPES: Record<SettingsTab, string[]> = {
   overview: [TABS, SEP, "10", "10", SEP, FOOTER],
   logging: [TABS, SEP, ROW, ROW, ROW, ROW, ROW, SEP, FOOTER],
   moderation: [TABS, SEP, "10", ROW, ROW, ROW, ROW, SEP, ROW, SEP, FOOTER],
-  automod: [TABS, SEP, ROW, ROW, SEP, ROW, ROW, SEP, FOOTER],
+  automod: [TABS, SEP, "10", "1(3)"],
   welcome: [TABS, SEP, ROW, ROW, ROW, SEP, FOOTER],
 };
 
@@ -267,32 +267,37 @@ describe("buildSettingsPanel", () => {
       );
     });
 
-    test("automod with screening adds the screening row after spam", () => {
+    test("AutoMod lists available features without action buttons or configuration details", () => {
       const json = toJson(
-        makeInput("automod", { config: typicalConfig(), screening: SCREENING }),
+        makeInput("automod", {
+          config: typicalConfig(),
+          screening: SCREENING,
+          ipGrabbers: IP_GRABBERS,
+        }),
         feedbackButton(),
       );
-      expect(shape(json)).toBe(
-        `17(${[TABS, SEP, ROW, ROW, "10", "1(2,2)", ROW, ROW, SEP, FOOTER].join(",")})`,
-      );
-      expect(allText(json)).toContain(
-        `<:enabled:1400000000000000001> **Member screening** · Reviews in <#${CH.screening}> · checks avatars`,
-      );
+      expect(shape(json)).toBe("17(1(3),14,10,1(3))");
+      expect(buttons(json)).toHaveLength(0);
+      const menu = json.components?.at(-1)?.components?.[0];
+      expect((menu?.options as JsonNode[]).map((o) => o.value)).toEqual([
+        "screening",
+        "scam",
+        "spam",
+        "ip-grabbers",
+      ]);
+      expect(allText(json)).toContain("**Member screening** · On");
+      expect(allText(json)).not.toMatch(/-#|<#|Exempt roles/);
     });
   });
 
   describe("tab row", () => {
-    test("active tab is primary and disabled, others secondary", () => {
+    test("one navigation menu shows the current tab", () => {
       const tabs = tabButtons(toJson(makeInput("logging", typical())));
-      expect(tabs.map((b) => b.custom_id)).toEqual(
+      expect(tabs.map((b) => b.value)).toEqual(
         SETTINGS_TABS.map((t) => `settings:tab:${t}`),
       );
-      expect(tabs.map((b) => [b.style, b.disabled ?? false])).toEqual([
-        [ButtonStyle.Secondary, false],
-        [ButtonStyle.Primary, true],
-        [ButtonStyle.Secondary, false],
-        [ButtonStyle.Secondary, false],
-        [ButtonStyle.Secondary, false],
+      expect(tabs.filter((b) => b.default).map((b) => b.label)).toEqual([
+        "Logging",
       ]);
     });
 
@@ -320,14 +325,9 @@ describe("buildSettingsPanel", () => {
       ]);
     });
 
-    test("expired: every tab secondary and disabled", () => {
-      const tabs = tabButtons(
-        toJson(makeInput("logging", typical(), { expired: true })),
-      );
-      for (const b of tabs) {
-        expect(b.style).toBe(ButtonStyle.Secondary);
-        expect(b.disabled).toBe(true);
-      }
+    test("expired navigation is disabled", () => {
+      const panel = toJson(makeInput("logging", typical(), { expired: true }));
+      expect(children(children(panel)[0])[0].disabled).toBe(true);
     });
 
     test("missing emojis leave tabs bare", () => {
@@ -351,7 +351,7 @@ describe("buildSettingsPanel", () => {
         [
           "<:enabled:1400000000000000001> **Logging** · 3 of 5 on",
           "<:enabled:1400000000000000001> **Moderation** · 3 of 4 DMs on · lookup sharing on",
-          "<:enabled:1400000000000000001> **Automod** · Scam images and spam on",
+          "<:enabled:1400000000000000001> **AutoMod** · 2 of 2 on",
           `<:enabled:1400000000000000001> **Welcome** · Join message on in <#${CH.welcome}>`,
         ].join("\n"),
       );
@@ -387,7 +387,7 @@ describe("buildSettingsPanel", () => {
         [
           "<:minus_silhouette:1400000000000000003> **Logging** · None set up",
           "<:enabled:1400000000000000001> **Moderation** · 3 of 4 DMs on · lookup sharing off",
-          "<:minus_silhouette:1400000000000000003> **Automod** · Off",
+          "<:minus_silhouette:1400000000000000003> **AutoMod** · Off",
           "<:minus_silhouette:1400000000000000003> **Welcome** · Off",
         ].join("\n"),
       );
@@ -598,21 +598,53 @@ describe("buildSettingsPanel", () => {
   });
 
   describe("automod", () => {
+    test("screening alone counts as active in the overview", () => {
+      const json = toJson(
+        makeInput("overview", { ...fresh(), screening: SCREENING }),
+      );
+      expect(allText(json)).toContain("**AutoMod** · 1 of 3 on");
+    });
+
+    function feature(
+      key: NonNullable<PanelInput["automodFeature"]>,
+      fixture: Fixture,
+      overrides: Partial<PanelInput> = {},
+    ) {
+      return makeInput("automod", fixture, {
+        automodFeature: key,
+        ...overrides,
+      });
+    }
+    test("only setup is available until a review channel is selected", () => {
+      const json = toJson(
+        feature("screening", {
+          ...fresh(),
+          screening: { ...SCREENING, enabled: false, logChannelId: null },
+        }),
+      );
+      expect(
+        buttons(json).find((b) => b.custom_id === "/screening/rules"),
+      ).toBeUndefined();
+      expect(
+        buttons(json).find((b) => b.custom_id === "settings:edit:screening")
+          ?.label,
+      ).toBe("Set up screening");
+      expect(allText(json)).toContain("Choose a review channel");
+    });
+
     test("IP grabber links get their own Discord AutoMod group", () => {
       const json = toJson(
-        makeInput("automod", {
+        feature("ip-grabbers", {
           config: typicalConfig(),
           ipGrabbers: IP_GRABBERS,
         }),
       );
       const text = allText(json);
 
-      expect(text).toContain("**sushii automod**");
-      expect(text).toContain("**Discord AutoMod**");
-      expect(text).toContain(
-        "**IP grabber links** · Blocks 25 domains in **Block links**",
-      );
-      expect(text).toContain("Grabify, IPLogger · synced <t:1793617200:R>");
+      expect(text).not.toContain("Scam images");
+      expect(text).toContain("Discord AutoMod");
+      expect(text).toContain("**IP grabber links** · 25 domains");
+      expect(text).not.toContain("synced");
       expect(
         buttons(json).some((b) => b.custom_id === "settings:edit:ip-grabbers"),
       ).toBe(true);
@@ -621,7 +653,7 @@ describe("buildSettingsPanel", () => {
     test("IP grabber links off, and a deleted rule needing attention", () => {
       const off = allText(
         toJson(
-          makeInput("automod", {
+          feature("ip-grabbers", {
             config: typicalConfig(),
             ipGrabbers: { ...IP_GRABBERS, ruleId: null, providers: [] },
           }),
@@ -631,7 +663,7 @@ describe("buildSettingsPanel", () => {
 
       const deleted = allText(
         toJson(
-          makeInput("automod", {
+          feature("ip-grabbers", {
             config: typicalConfig(),
             ipGrabbers: {
               ...IP_GRABBERS,
@@ -641,110 +673,102 @@ describe("buildSettingsPanel", () => {
           }),
         ),
       );
-      expect(deleted).toContain("**IP grabber links** · Rule was deleted");
+      expect(deleted).toContain("**IP grabber links** · Needs attention");
       expect(deleted).toContain(
         "The AutoMod rule was deleted, pick another one",
       );
     });
 
-    test("no group headings without IP grabber settings", () => {
-      const text = allText(toJson(makeInput("automod", typical())));
-      expect(text).not.toContain("**sushii automod**");
+    test("only available features appear on the index", () => {
+      const json = toJson(makeInput("automod", typical()));
+      expect(allText(json)).not.toMatch(/Member screening|IP grabber/);
+      expect(allText(json)).toContain("**Cross-channel spam** · On");
+      expect(JSON.stringify(json)).not.toContain("settings:toggle");
     });
 
-    test("typical", () => {
-      const json = toJson(makeInput("automod", typical()));
-      const text = allText(json);
-      expect(text).toContain(
-        "<:enabled:1400000000000000001> **Scam images** · Times out on a match",
-      );
-      expect(text).toContain(
-        "<:enabled:1400000000000000001> **Spam** · Times out cross-channel spam",
-      );
-      expect(text).toContain(
-        `\n**Exempt roles** · ${ROLES.map((r) => `<@&${r}>`).join(", ")}\n-# Skipped by scam images and spam`,
-      );
-      expect(text).toContain(
-        `\n**Alerts channel** · <#${CH.alerts}>\n-# Actions are always logged in <#${CH.mod}>`,
-      );
-      expect(text).not.toContain("Member screening");
-      const toggles = buttons(json).filter((b) =>
-        String(b.custom_id).startsWith("settings:toggle:"),
-      );
-      expect(toggles.map((b) => [b.custom_id, b.label])).toEqual([
-        ["settings:toggle:scam", "Turn off"],
-        ["settings:toggle:spam", "Turn off"],
-      ]);
-    });
+    for (const key of ["scam", "spam"] as const) {
+      test(`${key} shows its own toggle and identifies shared settings`, () => {
+        const json = toJson(feature(key, typical()));
+        const text = allText(json);
+        expect(text).toContain("Shared by scam images and spam");
+        expect(text).toContain("10 minutes");
+        expect(text).toContain(`**Exempt roles** · ${ROLES.length}`);
+        expect(text).not.toContain(ROLES[0]);
+        expect(text).toContain(`**Alerts** · <#${CH.alerts}>`);
+        const toggles = buttons(json).filter((b) =>
+          String(b.custom_id).startsWith("settings:toggle:"),
+        );
+        expect(toggles.map((b) => [b.custom_id, b.label])).toEqual([
+          [`settings:toggle:${key}`, "Turn off"],
+        ]);
+      });
+    }
 
     test("needs attention: broken alerts and screening channels", () => {
-      const json = toJson(
-        makeInput("automod", {
-          config: typicalConfig(),
-          screening: SCREENING,
-          health: [
-            [CH.alerts, { kind: "missing_channel" }],
-            [
-              CH.screening,
-              { kind: "missing_permissions", permissions: ["Send Messages"] },
-            ],
+      const fixture: Fixture = {
+        config: typicalConfig(),
+        screening: SCREENING,
+        health: [
+          [CH.alerts, { kind: "missing_channel" }],
+          [
+            CH.screening,
+            { kind: "missing_permissions", permissions: ["Send Messages"] },
           ],
-        }),
-      );
+        ],
+      };
+      const index = allText(toJson(makeInput("automod", fixture)));
+      expect(index).toContain("Fix alerts");
+      expect(index).toContain("Member screening** · Needs attention");
+      const json = toJson(feature("screening", fixture));
       expect(json.accent_color).toBe(Color.Warning);
       const text = allText(json);
+      expect(text).not.toContain(CH.alerts);
       expect(text).toContain(
-        `<:warning:1400000000000000002> **Member screening** · Reviews in <#${CH.screening}> · checks avatars\n-# sushii can't post there: needs Send Messages`,
+        `<:warning:1400000000000000002> **Member screening** · Needs attention\nReviews in <#${CH.screening}> · Avatars on\n-# sushii can't post there: needs Send Messages`,
       );
-      expect(text).toContain(
-        `<:warning:1400000000000000002> **Alerts channel** · <#${CH.alerts}>\n-# <#${CH.alerts}> was deleted, pick a new channel\n-# Actions are always logged`,
+      expect(allText(toJson(feature("spam", fixture)))).toContain(
+        "**Alerts** · Channel deleted\n-# Pick a new alerts channel.",
       );
     });
 
     test("a disabled mod log isn't named as where actions are logged", () => {
       const config = typicalConfig();
       config.loggingSettings.modLogEnabled = false;
-      const text = allText(toJson(makeInput("automod", { config })));
+      const text = allText(toJson(feature("spam", { config })));
 
-      expect(text).toContain(
-        "-# Actions are logged in your mod log when it's on",
-      );
+      expect(text).toContain("-# Mod log off · Actions aren’t recorded.");
       expect(text).not.toContain(`<#${CH.mod}>`);
       expect(text).not.toContain("always logged");
     });
 
     test("a mod log needing attention isn't named as where actions are logged", () => {
-      const text = allText(toJson(makeInput("automod", attentionFixture())));
+      const text = allText(toJson(feature("scam", attentionFixture())));
 
-      expect(text).toContain(
-        "-# Actions aren't logged until your mod log is fixed",
-      );
+      expect(text).toContain("-# Fix the mod log to record actions.");
       expect(text).not.toContain(`<#${CH.staff}>`);
       expect(text).not.toContain("always logged");
     });
 
     test("fresh", () => {
-      const json = toJson(makeInput("automod", fresh()));
+      const json = toJson(feature("scam", fresh()));
       const text = allText(json);
       expect(text).toContain(
         "<:minus_silhouette:1400000000000000003> **Scam images** · Off",
       );
-      expect(text).toContain("**Exempt roles** · Not set");
-      expect(text).toContain(
-        "**Alerts channel** · Not set\n-# Actions are logged in your mod log when it's on",
-      );
+      expect(text).toContain("**Exempt roles** · None");
+      expect(text).toContain("**Alerts** · Off");
       expect(text).not.toContain("<:enabled");
       expect(
         buttons(json)
           .filter((b) => String(b.custom_id).startsWith("settings:toggle:"))
           .map((b) => b.label),
-      ).toEqual(["Turn on", "Turn on"]);
+      ).toEqual(["Turn on"]);
     });
 
     test("expired", () => {
       const json = toJson(
-        makeInput(
-          "automod",
+        feature(
+          "screening",
           { config: typicalConfig(), screening: SCREENING },
           { expired: true },
         ),
@@ -756,13 +780,12 @@ describe("buildSettingsPanel", () => {
 
     test("emoji-missing fallback", () => {
       const text = allText(
-        toJson(makeInput("automod", fresh(), { emojis: NO_EMOJIS })),
+        toJson(feature("scam", fresh(), { emojis: NO_EMOJIS })),
       );
       expect(text).toContain("➖ **Scam images** · Off");
-      expect(text).toContain("\n**Exempt roles** · Not set");
+      expect(text).toContain("\n**Exempt roles** · None");
     });
   });
-
   describe("welcome", () => {
     test("typical renders the join preview once", () => {
       const text = allText(toJson(makeInput("welcome", typical())));

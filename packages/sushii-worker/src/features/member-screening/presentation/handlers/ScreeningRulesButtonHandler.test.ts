@@ -1,5 +1,5 @@
 import { expect, mock, test } from "bun:test";
-import type { ButtonInteraction } from "discord.js";
+import { type ButtonInteraction, MessageFlags } from "discord.js";
 import pino from "pino";
 
 import {
@@ -183,14 +183,44 @@ test("panel previews, tests and saves a custom rule only on confirmation", async
       this.deferred = true;
     },
   };
+  const message = { interactionMetadata: { user: base.user } };
+  const rejected = mock(async (_payload: unknown) => undefined);
   await handler.handleInteraction({
     ...base,
-    reply: async () => ({
-      resource: {
-        message: { createMessageComponentCollector: () => collector },
-      },
-    }),
+    message,
+    user: { id: "11" },
+    reply: rejected,
   } as unknown as ButtonInteraction);
+  expect(rejected.mock.calls[0][0]).toMatchObject({
+    flags: MessageFlags.Ephemeral,
+  });
+  let filter!: (i: unknown) => Promise<boolean>;
+  const open = mock(async (_payload: unknown) => ({
+    resource: {
+      message: {
+        createMessageComponentCollector: (options: {
+          filter: typeof filter;
+        }) => {
+          filter = options.filter;
+          return collector;
+        },
+      },
+    },
+  }));
+  await handler.handleInteraction({
+    ...base,
+    message,
+    reply: open,
+  } as unknown as ButtonInteraction);
+  expect(open.mock.calls[0][0]).toMatchObject({
+    flags: MessageFlags.IsComponentsV2,
+  });
+  expect(JSON.stringify(open.mock.calls[0][0])).toContain("Only <@10>");
+  expect(await filter({ ...base, user: { id: "11" }, reply: rejected })).toBe(
+    false,
+  );
+  expect(rejected).toHaveBeenCalledTimes(2);
+  expect(await filter(base)).toBe(true);
   const button = (customId: string, values: unknown) => ({
     ...base,
     customId,
@@ -215,10 +245,11 @@ test("panel previews, tests and saves a custom rule only on confirmation", async
   await click(button("retry", fields()));
   expect(edits.at(-1)).toContain("Delete · Off");
   await select("delete", "90");
-  await select("timeout", "96");
+  await select("timeout", "95");
   expect(edits.at(-1)).toContain("Unsaved changes");
   await click(button("test", { getTextInputValue: () => "A sample message" }));
   expect(edits.at(-1)).toContain("Would delete and time out");
+  expect(edits.at(-1)).not.toContain("A sample message");
   expect(edits.at(-1)).toContain("Includes your unsaved changes");
   expect(edits.at(-1)).not.toContain("Self-promotion");
   await click(button("scores", null));
@@ -233,7 +264,7 @@ test("panel previews, tests and saves a custom rule only on confirmation", async
   expect(edits.at(-1)).toContain("Unsaved changes");
   await click(button("save", null));
   expect(edits.at(-1)).toContain("Save automatic actions?");
-  expect(edits.at(-1)).toContain("At 96%+ both actions run.");
+  expect(edits.at(-1)).toContain("At 95%+ both actions run.");
   expect(savePolicies).not.toHaveBeenCalled();
   await click(button("back", null));
   await click(button("commit", null));
@@ -242,7 +273,7 @@ test("panel previews, tests and saves a custom rule only on confirmation", async
   await click(button("commit", null));
   expect(savePolicies).toHaveBeenCalledWith(settings, [
     expect.objectContaining({
-      thresholds: { review: 0.7, delete: 0.9, timeout: 0.96 },
+      thresholds: { review: 0.7, delete: 0.9, timeout: 0.95 },
     }),
   ]);
 
@@ -334,4 +365,37 @@ test("confirmation explains when a timeout leaves the message visible", () => {
   );
   expect(both).toContain("At 100% both actions run.");
   expect(both).not.toContain("100%+");
+});
+
+test("automatic actions offer five-point steps and preserve saved exceptions", () => {
+  const scam = valid(openRule(settings, "scam"));
+  function options(
+    key: "delete" | "timeout",
+    policy = scam,
+    original = policy,
+    reviewThreshold = 0.7,
+  ) {
+    const panel = rulesPanel(
+      { ...settings, reviewThreshold },
+      { editor: { policy, original, history } },
+    ).components[0].toJSON();
+    for (const row of panel.components) {
+      if ("components" in row) {
+        for (const menu of row.components) {
+          if ("options" in menu && menu.custom_id === key) {
+            return menu.options;
+          }
+        }
+      }
+    }
+    throw new Error("Missing action picker");
+  }
+  const values = (menu: ReturnType<typeof options>) => menu.map((o) => o.value);
+  expect(values(options("delete"))).toEqual(["off", "90", "95", "100"]);
+  expect(values(options("timeout"))).toEqual(["off", "95", "100"]);
+  expect(options("delete")[1].description).toContain("Broader coverage");
+  expect(values(options("delete", scam, scam, 0.96))).toEqual(["off", "100"]);
+  const saved = valid(changeThreshold(settings, scam, "delete", "93"));
+  expect(options("delete", saved).find((o) => o.default)?.value).toBe("93");
+  expect(values(options("delete", scam, saved))).toContain("93");
 });
