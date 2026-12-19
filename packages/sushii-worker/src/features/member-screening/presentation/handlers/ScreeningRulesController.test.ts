@@ -273,23 +273,23 @@ test("panel previews, tests and saves a custom rule only on confirmation", async
   await click(button("back", null));
   expect(edits.at(-1)).toContain("Fix rule");
   await click(button("retry", fields()));
-  expect(edits.at(-1)).toContain("Delete message** · Off");
+  expect(edits.at(-1)).toContain("Delete message**\\n➖ Off");
   await select("delete", "90");
-  expect(edits.at(-1)).toContain("Delete message** · Off");
+  expect(edits.at(-1)).toContain("Delete message**\\n➖ Off");
   await click(button("enable:delete", null));
   await click(button("enable:timeout", null));
   expect(edits.at(-1)).toContain("Unsaved changes");
   await click(button("close", null));
-  expect(edits.at(-1)).toContain("Discard changes to Horse insults?");
+  expect(edits.at(-1)).toContain("Discard changes?");
   await click(button("back", null));
-  expect(edits.at(-1)).toContain("Delete message** · On");
+  expect(edits.at(-1)).toContain("Delete message**\\n✅ On");
   expect(classifyText).not.toHaveBeenCalled();
   expect(reserveTest).not.toHaveBeenCalled();
   await click(button("test", { getTextInputValue: () => "A sample message" }));
   expect(edits.at(-1)).toContain("Would delete and time out");
   expect(edits.at(-1)).not.toContain("A sample message");
   expect(edits.at(-1)).toContain("Draft test · No action taken");
-  expect(edits.at(-1)).toContain("Delete message** · On");
+  expect(edits.at(-1)).toContain("Delete message**\\n✅ On");
   expect(edits.at(-1)).toContain("← All rules");
   await click(button("disable:timeout", null));
   expect(edits.at(-1)).toContain("Would delete the message");
@@ -299,7 +299,8 @@ test("panel previews, tests and saves a custom rule only on confirmation", async
   expect(classifyText).toHaveBeenCalledTimes(1);
   expect(edits.at(-1)).not.toContain("Self-promotion");
   await click(button("save", null));
-  expect(edits.at(-1)).toContain("← Horse insults");
+  expect(edits.at(-1)).toContain("← Edit rule");
+  expect(edits.at(-1)).toContain("**Horse insults**");
   await click(button("back", null));
   expect(edits.at(-1)).toContain("Would delete and time out");
   await click(button("scores", null));
@@ -337,7 +338,7 @@ test("panel previews, tests and saves a custom rule only on confirmation", async
   const id = savePolicies.mock.calls[0][1][0].id;
   await select("rule", id);
   await click(button("remove", null));
-  expect(edits.at(-1)).toContain("Remove Horse insults?");
+  expect(edits.at(-1)).toContain("Remove rule?");
   await click(button("removeNow", null));
   expect(savePolicies.mock.calls[1][1]).toEqual([]);
   expect(session.atHome).toBe(true);
@@ -440,6 +441,32 @@ test("editor has one switch per action and no threshold controls", () => {
   expect(panel).not.toContain("%");
   expect(panel).not.toContain("options");
 });
+test("rule edits keep the same accent and show each action state beside its name", () => {
+  const original = valid(openRule(settings, "scam"));
+  const policy = setAction(
+    settings,
+    { policy: original, history },
+    "delete",
+    true,
+  );
+  const editor = { original, policy, history };
+  const render = (current: typeof editor) =>
+    rulesPanel(
+      withRule(settings, current),
+      { editor: current },
+      undefined,
+      undefined,
+      { on: "✅", off: "➖" },
+    ).components[0].toJSON();
+  const saved = render({ ...editor, policy: original });
+  const draft = render(editor);
+  expect(draft.accent_color).toBe(saved.accent_color);
+  expect(JSON.stringify(saved)).toContain("**Delete message**\\n➖ Off");
+  expect(JSON.stringify(draft)).toContain("**Delete message**\\n✅ On");
+  expect(JSON.stringify(draft)).toContain("**Timeout (10 min)**\\n➖ Off");
+  expect(JSON.stringify(draft)).toContain("AutoMod › Member screening");
+});
+
 test("adding automation needs confirmation and disabling it does not", () => {
   const original = valid(openRule(settings, "scam"));
   const both = setAction(

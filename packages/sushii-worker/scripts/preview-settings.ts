@@ -24,6 +24,7 @@ import {
   buildSettingsPanel,
   tabRow,
 } from "@/features/guild-settings/presentation/views/panel/SettingsPanel";
+import { statusIcon } from "@/features/guild-settings/presentation/views/panel/panelParts";
 import {
   type RuleEditor,
   customRule,
@@ -254,6 +255,7 @@ function ruleBody(
       state,
       () => panel("automod", scenario, "screening").components[0],
       () => tabRow("automod", emojis, false, true),
+      { on: statusIcon(emojis, "on"), off: statusIcon(emojis, "off") },
     ),
   );
 }

@@ -15,6 +15,8 @@ import {
   escapeMarkdown,
 } from "discord.js";
 
+import Color from "@/utils/colors";
+
 import {
   type RuleAction,
   type RuleEditor,
@@ -145,14 +147,23 @@ function overview(
   }
 }
 
-function actionSwitch(key: RuleAction, enabled: boolean) {
+interface StatusIcons {
+  on: string;
+  off: string;
+}
+
+function actionSwitch(key: RuleAction, enabled: boolean, icons: StatusIcons) {
   const name = {
     review: "Flag for review",
     delete: "Delete message",
     timeout: "Timeout (10 min)",
   }[key];
   return new SectionBuilder()
-    .addTextDisplayComponents(text(`**${name}** · ${enabled ? "On" : "Off"}`))
+    .addTextDisplayComponents(
+      text(
+        `**${name}**\n${enabled ? icons.on : icons.off} ${enabled ? "On" : "Off"}`,
+      ),
+    )
     .setButtonAccessory(
       button(
         `${enabled ? "disable" : "enable"}:${key}`,
@@ -263,6 +274,7 @@ function editorView(
   settings: ActiveScreeningSettings,
   editor: RuleEditor,
   confirm: RulePanelState["confirm"],
+  icons: StatusIcons,
   test?: TestResult,
 ) {
   const { policy, original } = editor;
@@ -275,7 +287,7 @@ function editorView(
   if (confirm === "discard") {
     panel
       .addTextDisplayComponents(
-        text(`## Discard changes to ${name}?\nYour draft will be lost.`),
+        text(`## Discard changes?\nYour draft will be lost.`),
       )
       .addActionRowComponents(
         row(button("discard", "Discard changes", ButtonStyle.Danger)),
@@ -286,7 +298,7 @@ function editorView(
     panel
       .addTextDisplayComponents(
         text(
-          `## Remove ${original?.name}?\nThis stops future checks for this rule. Previous reviews stay in <#${settings.logChannelId}>.`,
+          `## Remove rule?\nThis stops future checks for this rule. Previous reviews stay in <#${settings.logChannelId}>.`,
         ),
       )
       .addActionRowComponents(
@@ -318,7 +330,7 @@ function editorView(
     panel
       .addTextDisplayComponents(
         text(
-          `## Save automatic actions?\n**${name}** · Future messages only\n${consequences.join("\n")}\n-# Actions are logged in <#${settings.logChannelId}>.`,
+          `## Save automatic actions?\nFuture messages only\n${consequences.join("\n")}\n-# Actions are logged in <#${settings.logChannelId}>.`,
         ),
       )
       .addSeparatorComponents(divider())
@@ -334,7 +346,9 @@ function editorView(
   panel
     .addSectionComponents(
       new SectionBuilder()
-        .addTextDisplayComponents(text(`-# Member screening\n## ${name}`))
+        .addTextDisplayComponents(
+          text(`-# AutoMod › Member screening\n## ${name}`),
+        )
         .setButtonAccessory(button("close", "← All rules")),
     )
     .addTextDisplayComponents(
@@ -344,7 +358,7 @@ function editorView(
     )
     .addSeparatorComponents(divider());
   for (const k of actionKeys) {
-    panel.addSectionComponents(actionSwitch(k, t[k] !== null));
+    panel.addSectionComponents(actionSwitch(k, t[k] !== null, icons));
   }
   if (automated(t)) {
     panel.addTextDisplayComponents(
@@ -368,11 +382,7 @@ function editorView(
   }
   const changed = dirty(editor);
   const actions = [
-    button(
-      "test",
-      test ? "Test again" : "Test message",
-      changed ? ButtonStyle.Secondary : ButtonStyle.Primary,
-    ),
+    button("test", test ? "Test again" : "Test message", ButtonStyle.Secondary),
   ];
   const nav: ButtonBuilder[] = [];
   if (changed) {
@@ -467,32 +477,34 @@ export function rulesPanel(
   state: RulePanelState = {},
   home: () => ContainerBuilder = () => new ContainerBuilder(),
   navigation?: () => ActionRowBuilder<ButtonBuilder>,
+  icons: StatusIcons = { on: "✅", off: "➖" },
 ) {
   const { editor, note, test, confirm, correction } = state;
   const nested = correction || confirm;
   const panel =
     !nested && !editor
       ? home()
-      : new ContainerBuilder().setAccentColor(
-          nested ? 0xda4351 : editor && dirty(editor) ? 0xe3aa47 : 0x5865f2,
-        );
+      : new ContainerBuilder().setAccentColor(Color.Info);
   if (editor && !nested && navigation) {
     panel
       .addActionRowComponents(navigation())
       .addSeparatorComponents(divider());
   }
   if (nested) {
-    const rule =
-      nested && editor
-        ? rulesFor(settings).find((r) => r.id === editor.policy.id)
-        : undefined;
+    const rule = editor
+      ? rulesFor(settings).find((r) => r.id === editor.policy.id)
+      : undefined;
     const parent =
-      confirm === "discard"
-        ? "Keep editing"
-        : rule
-          ? title(rule)
-          : "Member screening";
-    panel.addActionRowComponents(row(button("back", `← ${parent}`)));
+      confirm === "discard" ? "Keep editing" : rule ? "Edit rule" : "All rules";
+    panel.addSectionComponents(
+      new SectionBuilder()
+        .addTextDisplayComponents(
+          text(
+            `-# AutoMod › Member screening\n**${rule ? title(rule) : "New rule"}**`,
+          ),
+        )
+        .setButtonAccessory(button("back", `← ${parent}`)),
+    );
   }
   if (note) {
     panel.addTextDisplayComponents(text(note));
@@ -520,7 +532,7 @@ export function rulesPanel(
         row(button("retry", "Fix rule", ButtonStyle.Primary)),
       );
   } else if (editor) {
-    editorView(panel, settings, editor, confirm, test);
+    editorView(panel, settings, editor, confirm, icons, test);
   } else {
     overview(panel, settings, test);
   }

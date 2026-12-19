@@ -55,7 +55,7 @@ function directory(container: ContainerBuilder, input: PanelInput) {
     container.addSectionComponents(
       rowSection({
         name: label,
-        icon: "",
+        icon: statusIcon(input.emojis, state?.kind ?? "off"),
         value: status,
         details: [description],
         accessory: new ButtonBuilder()
@@ -97,7 +97,9 @@ export function addAutomodPanel(
   }
   container.addSectionComponents(
     new SectionBuilder()
-      .addTextDisplayComponents(text(`### ${features[key][0]}`))
+      .addTextDisplayComponents(
+        text(`-# Settings › AutoMod\n### ${features[key][0]}`),
+      )
       .setButtonAccessory(
         new ButtonBuilder()
           .setCustomId(settingsIds.automod)

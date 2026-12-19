@@ -68,6 +68,7 @@ import {
   buildSettingsPanel,
   tabRow,
 } from "../views/panel/SettingsPanel";
+import { statusIcon } from "../views/panel/panelParts";
 
 const PANEL_IDLE_MS = 5 * 60 * 1000;
 const EMOJI_NAMES = [...PANEL_EMOJI_NAMES, "message"] as const;
@@ -267,14 +268,19 @@ export default class SettingsCommand extends SlashCommandHandler {
         ),
       );
 
-    return { build, ctx, navigation: () => tabRow(tab, emojis, expired, true) };
+    return {
+      build,
+      ctx,
+      icons: { on: statusIcon(emojis, "on"), off: statusIcon(emojis, "off") },
+      navigation: () => tabRow(tab, emojis, expired, true),
+    };
   }
 
   private async renderSession(
     session: PanelSession,
     expired: boolean,
   ): Promise<PanelPayload> {
-    const { build, ctx, navigation } = await this.renderPanel(
+    const { build, ctx, navigation, icons } = await this.renderPanel(
       session.interaction,
       session.tab,
       expired,
@@ -306,6 +312,7 @@ export default class SettingsCommand extends SlashCommandHandler {
           resetIdle: () => session.collector.resetTimer(),
           home: () => build().components[0],
           navigation,
+          icons,
           back: async (reply, notice) => {
             if (reply.isModalSubmit() && !reply.isFromMessage()) {
               return;

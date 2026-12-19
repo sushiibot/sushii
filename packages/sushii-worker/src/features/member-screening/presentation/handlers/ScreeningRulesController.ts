@@ -52,6 +52,7 @@ export interface RulesHost {
   readonly ended: boolean;
   resetIdle(): void;
   home(): ContainerBuilder;
+  icons?: Parameters<typeof rulesPanel>[4];
   navigation?: Parameters<typeof rulesPanel>[3];
   back(
     i: MessageComponentInteraction | ModalSubmitInteraction,
@@ -94,7 +95,7 @@ export class ScreeningRulesController {
     const current = () =>
       state.editor ? withRule(saved, state.editor) : saved;
     const render = () =>
-      rulesPanel(current(), state, host.home, host.navigation);
+      rulesPanel(current(), state, host.home, host.navigation, host.icons);
     const edit = async (
       policy: EditableRule,
       original = state.editor?.original,
