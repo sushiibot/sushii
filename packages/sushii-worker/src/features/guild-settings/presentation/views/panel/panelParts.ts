@@ -82,7 +82,7 @@ export function attentionDetail(
     case "no_channel":
       return "On, but no channel picked";
     case "needs_mod_log":
-      return "Right-click timeouts need the mod log turned on";
+      return "Discord timeouts need the mod log turned on";
     case "rule_missing":
       return "The AutoMod rule was deleted, pick another one";
     case "rule_full":

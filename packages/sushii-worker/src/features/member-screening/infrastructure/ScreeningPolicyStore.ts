@@ -1,4 +1,4 @@
-import { and, eq, gte, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, gte, isNull, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 
 import type * as schema from "@/infrastructure/database/schema";
@@ -13,6 +13,25 @@ import type {
   ScreeningGuildSettings,
   ScreeningRuleId,
 } from "../domain/types";
+
+function historyQuery(
+  guildId: string,
+  id: ScreeningRuleId,
+  thresholds: RuleThresholds,
+) {
+  const active = Object.values(thresholds).filter(
+    (n): n is number => n !== null,
+  );
+  return {
+    score: sql<number>`(${verdicts.scores}->>${id}::text)::float8`,
+    minimum: active.length ? Math.min(...active) : null,
+    scope: and(
+      eq(verdicts.guildId, BigInt(guildId)),
+      eq(verdicts.kind, "text"),
+      gte(verdicts.createdAt, sql`now()-interval '7 days'`),
+    ),
+  };
+}
 
 export function unchanged(settings: ScreeningGuildSettings) {
   return and(
@@ -54,25 +73,48 @@ export class ScreeningPolicyStore {
     id: ScreeningRuleId,
     thresholds: RuleThresholds,
   ) {
-    const score = sql`(${verdicts.scores}->>${id}::text)::float8`;
+    const { score, minimum, scope } = historyQuery(guildId, id, thresholds);
     const hits = (threshold: number | null) =>
       sql<number>`count(*) filter(where ${score} >= ${threshold}::float8)::int`;
     const [row] = await this.db
       .select({
         checked: sql<number>`count(${score})::int`,
-        review: hits(thresholds.review),
+        // As in decide(), every automatic action also posts a review.
+        review: hits(minimum),
         delete: hits(thresholds.delete),
         timeout: hits(thresholds.timeout),
       })
       .from(verdicts)
-      .where(
-        and(
-          eq(verdicts.guildId, BigInt(guildId)),
-          eq(verdicts.kind, "text"),
-          gte(verdicts.createdAt, sql`now()-interval '7 days'`),
-        ),
-      );
+      .where(scope);
     return row;
+  }
+
+  async recentMatches(
+    guildId: string,
+    id: ScreeningRuleId,
+    thresholds: RuleThresholds,
+  ) {
+    const { score, minimum, scope } = historyQuery(guildId, id, thresholds);
+    if (minimum === null) {
+      return [];
+    }
+    // Only the triggering message. Do not return context or other members' messages.
+    return this.db
+      .select({
+        channelId: sql<string>`${verdicts.channelId}::text`,
+        messageId: sql<string>`${verdicts.messageId}::text`,
+        reviewChannelId: sql<string | null>`${verdicts.postChannelId}::text`,
+        deleted: verdicts.messageDeleted,
+        flagged: verdicts.flagged,
+        excerpt: sql<
+          string | null
+        >`left(${verdicts.judged}->'target'->-1->>'text', 181)`,
+        score,
+      })
+      .from(verdicts)
+      .where(and(scope, gte(score, minimum)))
+      .orderBy(desc(verdicts.createdAt), desc(verdicts.id))
+      .limit(25);
   }
 
   async claim(

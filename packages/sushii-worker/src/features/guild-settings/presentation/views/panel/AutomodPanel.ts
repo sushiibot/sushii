@@ -1,9 +1,9 @@
 import {
   ActionRowBuilder,
-  type ButtonBuilder,
+  ButtonBuilder,
   ButtonStyle,
   type ContainerBuilder,
-  StringSelectMenuBuilder,
+  SectionBuilder,
 } from "discord.js";
 
 import type { RowState } from "@/features/guild-settings/application/SettingsStatus";
@@ -23,10 +23,10 @@ import {
 import type { PanelInput } from "./panelTypes";
 
 const features = {
-  screening: ["Member screening", "Check new members’ messages and avatars."],
-  scam: ["Scam images", "Match uploads against known scams."],
-  spam: ["Cross-channel spam", "Catch identical posts in 3+ channels."],
-  "ip-grabbers": ["IP grabber links", "Flag links that track IP addresses."],
+  screening: ["Member screening", "Check new members’ posts and avatars."],
+  scam: ["Scam images", "Detect known scam images."],
+  spam: ["Cross-channel spam", "Catch repeats in 3+ channels."],
+  "ip-grabbers": ["IP grabber links", "Detect IP tracking links."],
 } satisfies Record<AutomodFeature, [string, string]>;
 
 export function availableFeatures(input: PanelInput): AutomodFeature[] {
@@ -43,11 +43,7 @@ export function availableFeatures(input: PanelInput): AutomodFeature[] {
 
 function directory(container: ContainerBuilder, input: PanelInput) {
   const states = input.status.automod;
-  const menu = new StringSelectMenuBuilder()
-    .setCustomId(settingsIds.automod)
-    .setPlaceholder("Choose a feature to configure")
-    .setDisabled(input.expired);
-  const lines = availableFeatures(input).map((key) => {
+  for (const key of availableFeatures(input)) {
     const state = key === "ip-grabbers" ? states.ipGrabbers : states[key];
     const [label, description] = features[key];
     const status =
@@ -56,19 +52,30 @@ function directory(container: ContainerBuilder, input: PanelInput) {
         : state?.kind === "on"
           ? "On"
           : "Off";
-    menu.addOptions({ label, value: key, description: status });
-    return `**${label}** · ${status}\n${description}`;
-  });
+    container.addSectionComponents(
+      rowSection({
+        name: label,
+        icon: "",
+        value: status,
+        details: [description],
+        accessory: new ButtonBuilder()
+          .setCustomId(settingsIds.feature(key))
+          .setLabel(state?.kind === "attention" ? "Fix" : "Open")
+          .setStyle(ButtonStyle.Secondary)
+          .setDisabled(input.expired),
+      }),
+    );
+  }
   if (
     states.alerts.kind === "attention" &&
     (states.scam.kind === "on" || states.spam.kind === "on")
   ) {
-    lines.push("⚠️ Fix alerts under Scam images or Cross-channel spam.");
+    container.addActionRowComponents(
+      new ActionRowBuilder<ButtonBuilder>().addComponents(
+        editButton("alerts", input.expired).setLabel("Fix alerts channel"),
+      ),
+    );
   }
-  container.addTextDisplayComponents(text(lines.join("\n\n")));
-  container.addActionRowComponents(
-    new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(menu),
-  );
 }
 
 export function addAutomodPanel(
@@ -88,6 +95,17 @@ export function addAutomodPanel(
     directory(container, input);
     return;
   }
+  container.addSectionComponents(
+    new SectionBuilder()
+      .addTextDisplayComponents(text(`### ${features[key][0]}`))
+      .setButtonAccessory(
+        new ButtonBuilder()
+          .setCustomId(settingsIds.automod)
+          .setLabel("← AutoMod")
+          .setDisabled(expired)
+          .setStyle(ButtonStyle.Secondary),
+      ),
+  );
   if (key === "screening" && screening && states.screening) {
     const state = states.screening;
     const broken = state.kind === "attention";
@@ -95,8 +113,7 @@ export function addAutomodPanel(
     container.addSectionComponents(
       rowSection({
         icon: statusIcon(emojis, state.kind),
-        name: "Member screening",
-        value: broken ? "Needs attention" : active ? "On" : "Off",
+        name: broken ? "Needs attention" : active ? "On" : "Off",
         details: [
           broken && state.problem.kind === "missing_channel"
             ? null
@@ -122,8 +139,7 @@ export function addAutomodPanel(
     container.addSectionComponents(
       rowSection({
         icon: statusIcon(emojis, state.kind),
-        name: "IP grabber links",
-        value:
+        name:
           state.kind === "on"
             ? `${count} ${count === 1 ? "domain" : "domains"}`
             : state.kind === "off"
@@ -146,8 +162,7 @@ export function addAutomodPanel(
   container.addSectionComponents(
     rowSection({
       icon: statusIcon(emojis, state.kind),
-      name: features[key][0],
-      value: on ? "On" : "Off",
+      name: on ? "On" : "Off",
       accessory: toggleButton(key, on, expired),
     }),
   );

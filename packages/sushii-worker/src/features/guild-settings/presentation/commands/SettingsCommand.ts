@@ -66,6 +66,7 @@ import { checkChannelHealth } from "../utils/ChannelHealth";
 import {
   PANEL_EMOJI_NAMES,
   buildSettingsPanel,
+  tabRow,
 } from "../views/panel/SettingsPanel";
 
 const PANEL_IDLE_MS = 5 * 60 * 1000;
@@ -238,7 +239,7 @@ export default class SettingsCommand extends SlashCommandHandler {
     tab: SettingsTab,
     expired: boolean,
     automodFeature?: AutomodFeature,
-  ): Promise<{ build: () => PanelPayload; ctx: ModalContext }> {
+  ) {
     const [ctx, emojis] = await Promise.all([
       this.loadContext(interaction.guild),
       this.emojiRepository.getEmojis(EMOJI_NAMES),
@@ -266,14 +267,14 @@ export default class SettingsCommand extends SlashCommandHandler {
         ),
       );
 
-    return { build, ctx };
+    return { build, ctx, navigation: () => tabRow(tab, emojis, expired, true) };
   }
 
   private async renderSession(
     session: PanelSession,
     expired: boolean,
   ): Promise<PanelPayload> {
-    const { build, ctx } = await this.renderPanel(
+    const { build, ctx, navigation } = await this.renderPanel(
       session.interaction,
       session.tab,
       expired,
@@ -304,6 +305,7 @@ export default class SettingsCommand extends SlashCommandHandler {
           },
           resetIdle: () => session.collector.resetTimer(),
           home: () => build().components[0],
+          navigation,
           back: async (reply, notice) => {
             if (reply.isModalSubmit() && !reply.isFromMessage()) {
               return;
@@ -473,6 +475,20 @@ export default class SettingsCommand extends SlashCommandHandler {
       }
       return;
     }
+    const parsed = parseSettingsId(i.customId);
+    if (parsed?.kind === "tab" && i.isButton() && i.inCachedGuild()) {
+      const switchTab = async (interaction: MessageComponentInteraction) => {
+        session.tab = parsed.tab;
+        session.automodFeature = undefined;
+        await interaction.update(await this.renderSession(session, false));
+      };
+      if (session.rules && !session.rules.atHome) {
+        await session.rules.click(i, switchTab);
+      } else {
+        await switchTab(i);
+      }
+      return;
+    }
     if (session.rules && !session.rules.atHome) {
       await i.reply({
         content: "Return to Member screening before changing settings.",
@@ -480,36 +496,23 @@ export default class SettingsCommand extends SlashCommandHandler {
       });
       return;
     }
+    const feature = AUTOMOD_FEATURES.find(
+      (key) => settingsIds.feature(key) === i.customId,
+    );
     if (
       session.tab === "automod" &&
-      i.customId === settingsIds.automod &&
+      (feature || i.customId === settingsIds.automod) &&
+      i.isButton() &&
       i.inCachedGuild()
     ) {
-      if (i.isStringSelectMenu()) {
-        const feature = AUTOMOD_FEATURES.find((key) => key === i.values[0]);
-        if (!feature) {
-          throw new Error("Unexpected AutoMod feature");
-        }
-        session.automodFeature = feature;
-      } else if (i.isButton()) {
-        session.automodFeature = undefined;
-      } else {
-        throw new Error("Unexpected AutoMod control");
-      }
+      session.automodFeature = feature;
       await i.update(await this.renderSession(session, false));
       return;
     }
-    const parsed = parseSettingsId(i.customId);
     if (!parsed || parsed.kind === "modal" || !i.inCachedGuild()) {
       throw new Error("Unexpected settings interaction", {
         cause: { customId: i.customId },
       });
-    }
-    if (parsed.kind === "tab" && i.isButton()) {
-      session.tab = parsed.tab;
-      session.automodFeature = undefined;
-      await i.update(await this.renderSession(session, false));
-      return;
     }
     if (!i.isButton() || parsed.kind === "tab") {
       throw new Error("Unexpected settings control", {

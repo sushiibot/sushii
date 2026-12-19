@@ -20,13 +20,13 @@ function timeoutValue(input: PanelInput): string {
     input.config.moderationSettings;
 
   if (timeoutCommandDmEnabled && timeoutNativeDmEnabled) {
-    return "`/timeout` and right-click timeouts";
+    return "`/timeout` and Discord timeouts";
   }
   if (timeoutCommandDmEnabled) {
     return "`/timeout` only";
   }
   if (timeoutNativeDmEnabled) {
-    return "Right-click timeouts only";
+    return "Discord timeouts only";
   }
   return "Off";
 }

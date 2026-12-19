@@ -196,6 +196,7 @@ function createCommand(
         { savePolicies: async () => true },
         {
           reserveTest: async () => true,
+          recentMatches: async () => [],
           preview: async () => ({
             checked: 0,
             review: 0,
@@ -499,10 +500,12 @@ describe("SettingsCommand", () => {
       return json(control.update.mock.calls[0][0]);
     };
     expect(await visit(settingsIds.tab("automod"))).toContain(
-      "Choose a feature",
+      settingsIds.feature("spam"),
     );
-    const home = await visit(settingsIds.automod, "screening");
+    const home = await visit(settingsIds.feature("screening"));
     expect(home).toContain("Choose a rule");
+    expect(home).not.toContain("Feedback");
+    expect(home).toContain(settingsIds.tab("logging"));
     expect(home).toContain("Fix channel");
     expect(home).toContain("← AutoMod");
     expect(home).not.toContain("settings:open-rules");
@@ -513,7 +516,7 @@ describe("SettingsCommand", () => {
     ]);
     old.awaitModalSubmit.mockImplementation(async () => {
       expect(await visit(RULES_PREFIX + "rule", "scam")).toContain(
-        "← Member screening",
+        "← All rules",
       );
       return submission.submission;
     });
@@ -533,9 +536,25 @@ describe("SettingsCommand", () => {
     expect(returned).toContain("Choose a rule");
     expect(returned).toContain("← AutoMod");
     expect(returned).toContain(settingsIds.edit("screening"));
-    expect(await visit(settingsIds.automod)).toContain("Choose a feature");
+    expect(await visit(settingsIds.automod)).toContain(
+      settingsIds.feature("spam"),
+    );
     expect(await visit(settingsIds.tab("overview"))).toContain("More setup");
     expect(panel.reply).toHaveBeenCalledTimes(1);
+    await visit(settingsIds.tab("automod"));
+    await visit(settingsIds.feature("screening"));
+    expect(await visit(RULES_PREFIX + "rule", "scam")).toContain(
+      settingsIds.tab("logging"),
+    );
+    await visit(RULES_PREFIX + "enable:delete");
+    expect(await visit(settingsIds.tab("logging"))).toContain(
+      "Discard changes",
+    );
+    expect(await visit(RULES_PREFIX + "back")).toContain("Unsaved changes");
+    await visit(settingsIds.tab("welcome"));
+    expect(await visit(RULES_PREFIX + "discard")).toContain(
+      settingsIds.edit("join"),
+    );
   });
 
   test("AutoMod opens one feature, keeps it after a toggle and returns to the list", async () => {
@@ -543,13 +562,8 @@ describe("SettingsCommand", () => {
     await panel.run();
     const tab = createButton(panel, settingsIds.tab("automod"));
     await panel.collect(tab.interaction);
-    const menu = createButton(panel, settingsIds.automod);
-    await panel.collect({
-      ...menu.interaction,
-      isStringSelectMenu: () => true,
-      isButton: () => false,
-      values: ["spam"],
-    } as unknown as MessageComponentInteraction);
+    const menu = createButton(panel, settingsIds.feature("spam"));
+    await panel.collect(menu.interaction);
     const detail = json(menu.update.mock.calls[0][0]);
     expect(detail).toContain(settingsIds.toggle("spam"));
     expect(detail).not.toContain(settingsIds.toggle("scam"));
@@ -560,7 +574,7 @@ describe("SettingsCommand", () => {
     const back = createButton(panel, settingsIds.automod);
     await panel.collect(back.interaction);
     const index = json(back.update.mock.calls[0][0]);
-    expect(index).toContain("Choose a feature");
+    expect(index).toContain(settingsIds.feature("spam"));
     expect(index).not.toContain("settings:toggle");
   });
 
@@ -770,13 +784,8 @@ describe("SettingsCommand", () => {
     await panel.collect(
       createButton(panel, settingsIds.tab("automod")).interaction,
     );
-    const feature = createButton(panel, settingsIds.automod);
-    await panel.collect({
-      ...feature.interaction,
-      isButton: () => false,
-      isStringSelectMenu: () => true,
-      values: ["screening"],
-    } as unknown as MessageComponentInteraction);
+    const feature = createButton(panel, settingsIds.feature("screening"));
+    await panel.collect(feature.interaction);
     const before = json(feature.update.mock.calls[0][0]);
     expect(before).toContain("Set up");
     expect(before).not.toContain("Choose a rule");

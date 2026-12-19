@@ -17,7 +17,7 @@ import { addLoggingPanel } from "./LoggingPanel";
 import { addModerationPanel } from "./ModerationPanel";
 import { addOverviewPanel } from "./OverviewPanel";
 import { addWelcomePanel } from "./WelcomePanel";
-import { divider, emojiOrEmpty, text } from "./panelParts";
+import { type PanelEmojis, divider, text } from "./panelParts";
 import type { PanelInput } from "./panelTypes";
 
 export { PANEL_EMOJI_NAMES } from "./panelParts";
@@ -37,19 +37,32 @@ const FOOTER_TEXT = "-# Panel closes after 5 minutes idle";
 const EXPIRED_FOOTER_TEXT =
   "-# Expired after 5 minutes idle. Run `/settings` again to make changes.";
 
-function tabRow(input: PanelInput) {
+const TAB_ICONS = {
+  logging: "logs",
+  moderation: "ban",
+  automod: "shield",
+  welcome: "member_join",
+} as const;
+
+export function tabRow(
+  tab: SettingsTab,
+  emojis: PanelEmojis,
+  expired = false,
+  detail = false,
+) {
   const row = new ActionRowBuilder<ButtonBuilder>();
-  for (const tab of SETTINGS_TABS) {
-    const active = input.tab === tab;
+  for (const key of SETTINGS_TABS) {
+    const active = key === tab;
     const button = new ButtonBuilder()
-      .setCustomId(settingsIds.tab(tab))
-      .setLabel(TAB_LABELS[tab])
+      .setCustomId(settingsIds.tab(key))
+      .setLabel(TAB_LABELS[key])
       .setStyle(
-        active && !input.expired ? ButtonStyle.Primary : ButtonStyle.Secondary,
+        active && !expired ? ButtonStyle.Primary : ButtonStyle.Secondary,
       )
-      .setDisabled(active || input.expired);
-    if (tab !== "overview" && input.status.tabAttention[tab]) {
-      button.setEmoji(emojiOrEmpty(input.emojis, "warning") || "⚠️");
+      .setDisabled(expired || (active && !detail));
+    const icon = key === "overview" ? null : emojis[TAB_ICONS[key]];
+    if (icon) {
+      button.setEmoji(icon);
     }
     row.addComponents(button);
   }
@@ -92,22 +105,10 @@ export function buildSettingsPanel(
     input.tab === "automod" &&
     input.automodFeature &&
     availableFeatures(input).includes(input.automodFeature);
-  if (detail) {
-    const nav = new ActionRowBuilder<ButtonBuilder>().addComponents(
-      new ButtonBuilder()
-        .setCustomId(settingsIds.automod)
-        .setLabel("← AutoMod")
-        .setDisabled(input.expired)
-        .setStyle(ButtonStyle.Secondary),
-    );
-    if (footerAccessory && !input.expired) {
-      nav.addComponents(footerAccessory);
-    }
-    container.addActionRowComponents(nav);
-  } else {
-    container.addActionRowComponents(tabRow(input));
-    container.addSeparatorComponents(divider());
-  }
+  container.addActionRowComponents(
+    tabRow(input.tab, input.emojis, input.expired, !!detail),
+  );
+  container.addSeparatorComponents(divider());
 
   addPage(container, input);
 
@@ -116,12 +117,16 @@ export function buildSettingsPanel(
     flags: MessageFlags.IsComponentsV2 as const,
     allowedMentions: { parse: [] as [] },
   };
-  if (input.tab === "automod" && !input.expired) {
+  if (
+    input.tab === "automod" &&
+    !input.expired &&
+    (!detail || input.automodFeature === "screening" || !footerAccessory)
+  ) {
     return payload;
   }
   container.addSeparatorComponents(divider());
   const footer = text(input.expired ? EXPIRED_FOOTER_TEXT : FOOTER_TEXT);
-  if (footerAccessory) {
+  if (footerAccessory && input.automodFeature !== "screening") {
     container.addSectionComponents(
       new SectionBuilder()
         .addTextDisplayComponents(footer)

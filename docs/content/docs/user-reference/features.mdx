@@ -67,7 +67,7 @@ after an action, so you can add them to the case as links. Once a mod adds proof
 by hand, suggestions stop showing.
 [How to add suggested proof](/docs/guides/moderation_guide#suggested-proof).
 
-{/* source: packages/sushii-worker/src/features/automod/application/SpamActionService.ts#SPAM_TIMEOUT_MS @911e08e8, packages/sushii-worker/src/shared/domain/entities/GuildConfig.ts#GuildConfig.createDefault @2d7829f6, packages/sushii-worker/src/features/guild-settings/presentation/views/panel/AutomodPanel.ts#features @b64c3d51 */}
+{/* source: packages/sushii-worker/src/features/automod/application/SpamActionService.ts#SPAM_TIMEOUT_MS @911e08e8, packages/sushii-worker/src/shared/domain/entities/GuildConfig.ts#GuildConfig.createDefault @2d7829f6, packages/sushii-worker/src/features/guild-settings/presentation/views/panel/AutomodPanel.ts#features @4cade9fb */}
 
 Scam detection times out members who post known scam images, deletes the
 image, and alerts your mods if an alerts channel is set. It’s off by default.
@@ -75,7 +75,7 @@ Choose `/settings` → AutoMod → Scam images → Turn on. See the
 [Scam Detection Guide](/docs/guides/scam_detection) for setup and how the
 shared image database works.
 
-{/* source: packages/sushii-worker/src/features/ip-grabber-links/domain/providers.ts#IP_GRABBER_PROVIDERS @ecb8c913, packages/sushii-worker/src/features/guild-settings/presentation/views/panel/AutomodPanel.ts#features @b64c3d51, packages/sushii-worker/src/features/ip-grabber-links/domain/keywords.ts#mergeKeywords @12c38627 */}
+{/* source: packages/sushii-worker/src/features/ip-grabber-links/domain/providers.ts#IP_GRABBER_PROVIDERS @ecb8c913, packages/sushii-worker/src/features/guild-settings/presentation/views/panel/AutomodPanel.ts#features @4cade9fb, packages/sushii-worker/src/features/ip-grabber-links/domain/keywords.ts#mergeKeywords @12c38627 */}
 
 IP grabber links keeps Grabify and IPLogger domains in one of your own Discord
 AutoMod keyword rules, so links that log a member's IP address trigger that

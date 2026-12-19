@@ -96,7 +96,8 @@ export function addOverviewPanel(
 ): void {
   const { status, emojis } = input;
 
-  if (status.attention.length > 0) {
+  // For larger incidents the section counts below lead to the full list.
+  if (status.attention.length > 0 && status.attention.length <= 2) {
     container.addTextDisplayComponents(
       text(
         [
@@ -145,7 +146,7 @@ export function addOverviewPanel(
     status.automod.screening,
     status.automod.ipGrabbers,
   ].filter((state) => state !== null);
-  const activeFilters = filters.filter((state) => state.kind === "on").length;
+  const activeFilters = onCount(filters);
   const automodSummary = activeFilters
     ? `${activeFilters} of ${filters.length} on`
     : "Off";

@@ -4,6 +4,7 @@ import {
   ButtonStyle,
   ContainerBuilder,
   LabelBuilder,
+  MessageFlags,
   ModalBuilder,
   SectionBuilder,
   SeparatorBuilder,
@@ -165,18 +166,96 @@ function historyLine(editor: RuleEditor) {
     policy: { thresholds: t },
     history: h,
   } = editor;
+  if (actionKeys.every((k) => t[k] === null)) {
+    return "This rule won’t flag or act on messages.";
+  }
   if (editor.original && editor.original.prompt !== editor.policy.prompt) {
-    return "Past scores apply to the old wording. Test the new wording before saving.";
+    return "Past scores apply to the old wording. Test a sample to check the new wording.";
   }
   if (!h.checked) {
-    return "No scores in the last 7 days. Test a sample before saving.";
+    return "No saved scores for this rule in the last 7 days.";
   }
-  const hits = actionKeys.flatMap((k) =>
-    t[k] === null ? [] : [`${labels[k]} **${h[k]}**`],
-  );
-  return hits.length
-    ? `**7-day preview** · ${h.checked} checks\n${hits.join(" · ")}`
-    : "This rule won’t flag or act on messages.";
+  const lines = [
+    `Based on ${h.checked} previously scored ${h.checked === 1 ? "message" : "messages"}, this rule would have:`,
+    `• Flagged **${h.review}** for review`,
+  ];
+  if (t.delete !== null) {
+    lines.push(
+      `• Deleted **${h.delete}** ${h.delete === 1 ? "message" : "messages"}`,
+    );
+  }
+  if (t.timeout !== null) {
+    lines.push(
+      `• Applied **${h.timeout}** ${h.timeout === 1 ? "timeout" : "timeouts"}`,
+    );
+  }
+  if (automated(t)) {
+    lines.push("-# One message can count toward multiple actions.");
+  }
+  return lines.join("\n");
+}
+
+interface RuleExample {
+  channelId: string;
+  messageId: string;
+  deleted: boolean;
+  flagged: boolean;
+  excerpt: string | null;
+  score: number;
+}
+
+export function matchExamples(
+  settings: ActiveScreeningSettings,
+  editor: RuleEditor,
+  examples: RuleExample[],
+) {
+  const { id } = editor.policy;
+  const rule = rulesFor(settings).find((r) => r.id === id);
+  const panel = new ContainerBuilder()
+    .setAccentColor(0x5865f2)
+    .addTextDisplayComponents(
+      text(
+        `## ${rule ? title(rule) : "Rule"} · Last 7 days\n${dirty(editor) ? "Draft" : "Saved rule"} · No action taken\n-# Up to 5 recent matches for this rule`,
+      ),
+    );
+  if (!examples.length) {
+    panel.addTextDisplayComponents(
+      text("No recent matches available in channels you can read."),
+    );
+  }
+  for (const match of examples) {
+    const { actions } = decide(settings, { [id]: match.score });
+    const outcome =
+      actions.length === 2
+        ? "Would delete and time out"
+        : actions[0]?.action === "delete"
+          ? "Would delete"
+          : actions[0]?.action === "timeout"
+            ? "Would time out"
+            : "Would flag for review";
+    const target = match.deleted
+      ? "Original deleted"
+      : `[Open message](https://discord.com/channels/${settings.guildId}/${match.channelId}/${match.messageId})`;
+    const body = match.excerpt?.replace(/\s+/g, " ").trim();
+    const excerpt = body
+      ? "> `" +
+        Array.from(body).slice(0, 180).join("").replaceAll("`", "ʼ") +
+        (Array.from(body).length > 180 ? "…" : "") +
+        "`"
+      : "Message text wasn’t saved.";
+    panel
+      .addSeparatorComponents(divider())
+      .addTextDisplayComponents(
+        text(
+          `**${percent(match.score)}** · ${outcome}\n${excerpt}\n-# ${match.flagged ? "Previously flagged" : "Previously unflagged"} · <#${match.channelId}> · ${target}`,
+        ),
+      );
+  }
+  return {
+    flags: [MessageFlags.IsComponentsV2, MessageFlags.Ephemeral] as const,
+    components: [panel],
+    allowedMentions: { parse: [] as [] },
+  };
 }
 
 function editorView(
@@ -243,7 +322,7 @@ function editorView(
         ),
       )
       .addSeparatorComponents(divider())
-      .addTextDisplayComponents(text(historyLine(editor)))
+      .addTextDisplayComponents(text("**Last 7 days**\n" + historyLine(editor)))
       .addActionRowComponents(
         row(button("commit", "Save automation", ButtonStyle.Danger)),
       );
@@ -253,9 +332,14 @@ function editorView(
     ? quote(policy.prompt)
     : r.instructions.replace("`new_message.text`", "the message");
   panel
+    .addSectionComponents(
+      new SectionBuilder()
+        .addTextDisplayComponents(text(`-# Member screening\n## ${name}`))
+        .setButtonAccessory(button("close", "← All rules")),
+    )
     .addTextDisplayComponents(
       text(
-        `## ${name}\n**${dirty(editor) ? "Unsaved changes · Expires after 5 min idle" : policy.prompt ? "Saved rule" : "Built-in rule"}**\n${description}`,
+        `**${dirty(editor) ? "Unsaved changes · Expires after 5 min idle" : policy.prompt ? "Saved rule" : "Built-in rule"}**\n${description}`,
       ),
     )
     .addSeparatorComponents(divider());
@@ -270,6 +354,16 @@ function editorView(
   if (test) {
     testView(panel, settings, test, editor);
   } else {
+    panel.addSeparatorComponents(divider());
+    if (editor.history.review > 0) {
+      panel.addSectionComponents(
+        new SectionBuilder()
+          .addTextDisplayComponents(text("**Last 7 days**"))
+          .setButtonAccessory(button("matches", "View matches")),
+      );
+    } else if (editor.history.checked) {
+      panel.addTextDisplayComponents(text("**Last 7 days**"));
+    }
     panel.addTextDisplayComponents(text(historyLine(editor)));
   }
   const changed = dirty(editor);
@@ -372,6 +466,7 @@ export function rulesPanel(
   settings: ActiveScreeningSettings,
   state: RulePanelState = {},
   home: () => ContainerBuilder = () => new ContainerBuilder(),
+  navigation?: () => ActionRowBuilder<ButtonBuilder>,
 ) {
   const { editor, note, test, confirm, correction } = state;
   const nested = correction || confirm;
@@ -381,7 +476,12 @@ export function rulesPanel(
       : new ContainerBuilder().setAccentColor(
           nested ? 0xda4351 : editor && dirty(editor) ? 0xe3aa47 : 0x5865f2,
         );
-  if (nested || editor) {
+  if (editor && !nested && navigation) {
+    panel
+      .addActionRowComponents(navigation())
+      .addSeparatorComponents(divider());
+  }
+  if (nested) {
     const rule =
       nested && editor
         ? rulesFor(settings).find((r) => r.id === editor.policy.id)
@@ -392,9 +492,7 @@ export function rulesPanel(
         : rule
           ? title(rule)
           : "Member screening";
-    panel.addActionRowComponents(
-      row(button(nested ? "back" : "close", `← ${parent}`)),
-    );
+    panel.addActionRowComponents(row(button("back", `← ${parent}`)));
   }
   if (note) {
     panel.addTextDisplayComponents(text(note));

@@ -47,6 +47,7 @@ Discord bot (sushii) — Discord.js, Bun, TypeScript monorepo. Drizzle ORM, Post
 - **Drizzle Migrations**: `.claude/docs/drizzle-migrations.md` — **always use `drizzle-kit generate`, never write SQL files manually**
 - **Testing**: `.claude/docs/testing.md` — test commands, strategy by layer
 - **Emoji Assets**: `.claude/docs/emoji-assets.md` — adding assets, encryption, pre-commit checks
+- **Settings preview**: `packages/sushii-worker/scripts/settings-preview.md` — regenerate native settings payloads and verify fixed-width screenshots before reviewing UI changes.
 - **Discord Interactions**: `.claude/discord-interaction-guide.md` — reply/update/followUp patterns
 - **Components v2**: `.claude/components_v2.md` — container-based component system with builders
 - **OTel Reference**: `.claude/docs/otel-reference.md` — canonical instrumentation.ts + tracing.ts to copy into new services

@@ -383,7 +383,11 @@ describe("buildSettingsModal", () => {
         required: false,
         options: [
           { value: "command", label: "/timeout", default: true },
-          { value: "native", label: "Right-click → Timeout", default: false },
+          {
+            value: "native",
+            label: "Discord’s Timeout action",
+            default: false,
+          },
         ],
       });
       expect(json.components[1].label).toBe("Extra text");
@@ -418,7 +422,7 @@ describe("buildSettingsModal", () => {
       expect(json.components[0]).toEqual({
         type: ComponentType.Label,
         label: "Send a DM when banning with /ban",
-        description: "Right-click bans can't send DMs",
+        description: "Bans from Discord can't send DMs",
         component: {
           type: ComponentType.Checkbox,
           custom_id: "enabled",
@@ -437,7 +441,7 @@ describe("buildSettingsModal", () => {
         "Send a DM when kicking with /kick",
       );
       expect(json.components[0].description).toBe(
-        "Right-click kicks can't send DMs",
+        "Kicks from Discord can't send DMs",
       );
       expect(labelComponent(json, 0).default).toBe(false);
     });

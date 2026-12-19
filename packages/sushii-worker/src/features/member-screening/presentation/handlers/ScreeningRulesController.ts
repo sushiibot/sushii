@@ -9,6 +9,8 @@ import {
 } from "discord.js";
 import type { Logger } from "pino";
 
+import { viewerAccessFromMember } from "@/features/moderation/proof-suggestions/application/viewerAccess";
+
 import {
   type EditableRule,
   customRule,
@@ -27,6 +29,7 @@ import type { ScreeningPolicyStore } from "../../infrastructure/ScreeningPolicyS
 import {
   RULES_PREFIX,
   type RulePanelState,
+  matchExamples,
   ruleModal,
   rulesPanel,
   testModal,
@@ -49,23 +52,28 @@ export interface RulesHost {
   readonly ended: boolean;
   resetIdle(): void;
   home(): ContainerBuilder;
+  navigation?: Parameters<typeof rulesPanel>[3];
   back(
     i: MessageComponentInteraction | ModalSubmitInteraction,
     notice?: string,
   ): Promise<void>;
 }
+type LeaveEditor = (i: MessageComponentInteraction) => Promise<void>;
 export interface RulesSession {
   readonly atHome: boolean;
   readonly revision: number;
   render(): ReturnType<typeof rulesPanel>;
-  click(i: MessageComponentInteraction): Promise<void>;
+  click(i: MessageComponentInteraction, leave?: LeaveEditor): Promise<void>;
 }
 
 export class ScreeningRulesController {
   constructor(
     private lookup: Pick<ScreeningSettingsLookup, "find">,
     private repo: Pick<DrizzleScreeningGuildRepository, "savePolicies">,
-    private store: Pick<ScreeningPolicyStore, "reserveTest" | "preview">,
+    private store: Pick<
+      ScreeningPolicyStore,
+      "reserveTest" | "preview" | "recentMatches"
+    >,
     private classifier: ScreeningClassifier | null,
     private logger: Logger,
   ) {}
@@ -85,7 +93,8 @@ export class ScreeningRulesController {
     let busy = false;
     const current = () =>
       state.editor ? withRule(saved, state.editor) : saved;
-    const render = () => rulesPanel(current(), state, host.home);
+    const render = () =>
+      rulesPanel(current(), state, host.home, host.navigation);
     const edit = async (
       policy: EditableRule,
       original = state.editor?.original,
@@ -100,7 +109,8 @@ export class ScreeningRulesController {
         state.editor?.policy.id === policy.id ? state.test : undefined;
       state = { editor: { original, policy, history }, test };
     };
-    const click: RulesSession["click"] = async (i) => {
+    let pendingExit: LeaveEditor | undefined;
+    const click: RulesSession["click"] = async (i, leave) => {
       let reply: MessageComponentInteraction | ModalSubmitInteraction = i;
       let locked = false;
       const revision = version;
@@ -110,7 +120,7 @@ export class ScreeningRulesController {
           return;
         }
         const { editor, confirm } = state;
-        const id = i.customId.slice(RULES_PREFIX.length);
+        const id = leave ? "close" : i.customId.slice(RULES_PREFIX.length);
         const value = i.isStringSelectMenu() ? i.values[0] : undefined;
         const [operation, action] = id.split(":");
         const modal =
@@ -153,14 +163,66 @@ export class ScreeningRulesController {
           return;
         }
 
-        if (!(await this.lookup.find(guildId))) {
+        const latest = await this.lookup.find(guildId);
+        if (!latest) {
           await host.back(
             reply,
             "Screening is unavailable. Check the review channel.",
           );
           return;
         }
+        if (
+          id === "matches" &&
+          i.inCachedGuild() &&
+          editor &&
+          !confirm &&
+          !state.correction &&
+          editor.history.review > 0
+        ) {
+          const viewer = viewerAccessFromMember(i.member);
+          if (
+            !viewer.canRead(latest.logChannelId) ||
+            latest.logChannelId !== saved.logChannelId
+          ) {
+            await i.reply({
+              content:
+                "Reopen settings with access to the current review channel.",
+              flags: MessageFlags.Ephemeral,
+            });
+            return;
+          }
+          const rows = await this.store.recentMatches(
+            guildId,
+            editor.policy.id,
+            editor.policy.thresholds,
+          );
+          const examples = rows
+            .filter(
+              (r) =>
+                viewer.canRead(r.channelId) &&
+                (!r.reviewChannelId || viewer.canRead(r.reviewChannelId)),
+            )
+            .slice(0, 5);
+          await i.reply(matchExamples(current(), editor, examples));
+          return;
+        }
         state.note = undefined;
+        if (leave && (confirm || state.correction || !editor)) {
+          await i.reply({
+            content: "Finish the current step first.",
+            flags: MessageFlags.Ephemeral,
+          });
+          return;
+        }
+        if (leave && editor && !dirty(editor)) {
+          await leave(i);
+          return;
+        }
+        if (pendingExit && confirm === "discard" && id === "discard") {
+          await pendingExit(i);
+          return;
+        }
+        pendingExit = leave;
         if (id === "back" && state.correction) {
           state.confirm = confirm === "discard" ? undefined : "discard";
         } else if (id === "back") {

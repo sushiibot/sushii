@@ -90,6 +90,13 @@ describe("DrizzleScreeningGuildRepository", () => {
       kind: "text",
       flagged: true,
       scores: { scam: 0.93 },
+      judged: {
+        context: [{ author: "Other", text: "private context" }],
+        target: [
+          { author: "User", text: "previous" },
+          { author: "User", text: "current" },
+        ],
+      },
       createdAt: new Date(),
     });
     expect(
@@ -105,6 +112,13 @@ describe("DrizzleScreeningGuildRepository", () => {
       timeout: 0,
     });
     expect(
+      await store.preview(GUILD, "scam", {
+        review: null,
+        delete: 0.9,
+        timeout: null,
+      }),
+    ).toEqual({ checked: 1, review: 1, delete: 1, timeout: 0 });
+    expect(
       await store.preview(GUILD, "c_new", {
         review: 0.7,
         delete: null,
@@ -116,6 +130,25 @@ describe("DrizzleScreeningGuildRepository", () => {
       delete: 0,
       timeout: 0,
     });
+    const actions = { review: null, delete: 0.93, timeout: null };
+    expect(await store.recentMatches(GUILD, "scam", actions)).toEqual([
+      {
+        channelId: "1",
+        messageId: "3",
+        score: 0.93,
+        flagged: true,
+        deleted: false,
+        excerpt: "current",
+        reviewChannelId: null,
+      },
+    ]);
+    expect(await store.recentMatches("2", "scam", actions)).toEqual([]);
+    expect(
+      await store.recentMatches(GUILD, "scam", { ...actions, delete: 0.94 }),
+    ).toEqual([]);
+    expect(
+      await store.recentMatches(GUILD, "scam", { ...actions, delete: null }),
+    ).toEqual([]);
     expect(await store.claim(initial, row.id, "pending")).toBe(false);
     expect(await store.claim(saved, row.id, "pending")).toBe(true);
     expect(await store.claim(saved, row.id, "pending")).toBe(false);

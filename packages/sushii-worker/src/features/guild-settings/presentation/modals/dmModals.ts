@@ -48,7 +48,7 @@ function buildTimeoutModal(ctx: ModalContext): ModalBuilder {
               },
               {
                 value: TIMEOUT_SOURCE.native,
-                label: "Right-click → Timeout",
+                label: "Discord’s Timeout action",
                 default: settings.timeoutNativeDmEnabled,
               },
             ),
@@ -85,7 +85,7 @@ function buildBanModal(ctx: ModalContext): ModalBuilder {
     .addLabelComponents(
       checkboxLabel({
         label: "Send a DM when banning with /ban",
-        description: "Right-click bans can't send DMs",
+        description: "Bans from Discord can't send DMs",
         customId: FIELD.enabled,
         checked: settings.banDmEnabled,
       }),
@@ -106,7 +106,7 @@ function buildKickModal(ctx: ModalContext): ModalBuilder {
     .addLabelComponents(
       checkboxLabel({
         label: "Send a DM when kicking with /kick",
-        description: "Right-click kicks can't send DMs",
+        description: "Kicks from Discord can't send DMs",
         customId: FIELD.enabled,
         checked: settings.kickDmEnabled,
       }),

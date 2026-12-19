@@ -170,6 +170,7 @@ const fresh = (): Fixture => ({
 });
 
 interface JsonNode {
+  emoji?: { name?: string };
   type?: number;
   content?: string;
   components?: JsonNode[];
@@ -238,7 +239,7 @@ const DESIGN_SHAPES: Record<SettingsTab, string[]> = {
   overview: [TABS, SEP, "10", "10", SEP, FOOTER],
   logging: [TABS, SEP, ROW, ROW, ROW, ROW, ROW, SEP, FOOTER],
   moderation: [TABS, SEP, "10", ROW, ROW, ROW, ROW, SEP, ROW, SEP, FOOTER],
-  automod: [TABS, SEP, "10", "1(3)"],
+  automod: [TABS, SEP, ROW, ROW],
   welcome: [TABS, SEP, ROW, ROW, ROW, SEP, FOOTER],
 };
 
@@ -267,7 +268,7 @@ describe("buildSettingsPanel", () => {
       );
     });
 
-    test("AutoMod lists available features without action buttons or configuration details", () => {
+    test("AutoMod opens each available feature directly without enabling it", () => {
       const json = toJson(
         makeInput("automod", {
           config: typicalConfig(),
@@ -276,14 +277,15 @@ describe("buildSettingsPanel", () => {
         }),
         feedbackButton(),
       );
-      expect(shape(json)).toBe(`17(${TABS},14,10,1(3))`);
-      expect(buttons(json)).toHaveLength(5);
-      const menu = json.components?.at(-1)?.components?.[0];
-      expect((menu?.options as JsonNode[]).map((o) => o.value)).toEqual([
-        "screening",
-        "scam",
-        "spam",
-        "ip-grabbers",
+      expect(
+        buttons(json)
+          .slice(5)
+          .map((b) => b.custom_id),
+      ).toEqual([
+        "settings:automod:screening",
+        "settings:automod:scam",
+        "settings:automod:spam",
+        "settings:automod:ip-grabbers",
       ]);
       expect(allText(json)).toContain("**Member screening** · On");
       expect(allText(json)).not.toMatch(/-#|<#|Exempt roles/);
@@ -291,26 +293,39 @@ describe("buildSettingsPanel", () => {
   });
 
   describe("tab row", () => {
-    test("all sections are visible with only the active section selected", () => {
-      const tabs = tabButtons(toJson(makeInput("logging", typical())));
-      expect(tabs.map((t) => t.custom_id)).toEqual(
-        SETTINGS_TABS.map((t) => `settings:tab:${t}`),
-      );
-      expect(tabs.filter((t) => t.disabled).map((t) => t.label)).toEqual([
-        "Logging",
-      ]);
-      expect(
-        tabs.filter((t) => t.style === ButtonStyle.Primary).map((t) => t.label),
-      ).toEqual(["Logging"]);
-      expect(tabs.every((t) => !t.emoji)).toBe(true);
+    test("tabs keep the same order and icons on every page", () => {
+      for (const tab of SETTINGS_TABS) {
+        const tabs = tabButtons(toJson(makeInput(tab, typical())));
+        expect(tabs.map((t) => t.custom_id)).toEqual(
+          SETTINGS_TABS.map((t) => `settings:tab:${t}`),
+        );
+        expect(tabs.map((t) => t.emoji?.name)).toEqual([
+          undefined,
+          "logs",
+          "ban",
+          "shield",
+          "member_join",
+        ]);
+        expect(
+          tabs
+            .filter((t) => t.disabled && t.style === ButtonStyle.Primary)
+            .map((t) => t.custom_id),
+        ).toEqual([`settings:tab:${tab}`]);
+      }
     });
-    test("only sections needing attention get a warning icon", () => {
-      const tabs = tabButtons(
-        toJson(makeInput("overview", attentionFixture())),
+    test("many warnings are summarized once per destination", () => {
+      const config = typicalConfig();
+      const json = toJson(
+        makeInput("overview", {
+          config,
+          health: [CH.mod, CH.message, CH.member, CH.welcome].map(
+            (id) =>
+              [id, { kind: "missing_channel" }] as [string, ChannelHealth],
+          ),
+        }),
       );
-      expect(tabs.filter((t) => t.emoji).map((t) => t.label)).toEqual([
-        "Logging",
-      ]);
+      expect(allText(json)).toContain("need attention");
+      expect(allText(json)).not.toContain("**Needs attention**");
     });
     test("expired navigation is disabled", () => {
       expect(
@@ -511,7 +526,7 @@ describe("buildSettingsPanel", () => {
       const text = allText(json);
       expect(text).toContain("**DMs sent to members**");
       expect(text).toContain(
-        "<:enabled:1400000000000000001> **Timeout** · `/timeout` and right-click timeouts\n> Please review the server rules. Contact a moderator via ModMail if you have questions.",
+        "<:enabled:1400000000000000001> **Timeout** · `/timeout` and Discord timeouts\n> Please review the server rules. Contact a moderator via ModMail if you have questions.",
       );
       expect(text).toContain(
         "<:enabled:1400000000000000001> **Warn** · Always sent\n-# Default text",
@@ -532,13 +547,13 @@ describe("buildSettingsPanel", () => {
       expect(lookup?.style).toBe(ButtonStyle.Secondary);
     });
 
-    test("needs attention: right-click timeouts without a mod log", () => {
+    test("needs attention: Discord timeouts without a mod log", () => {
       const config = typicalConfig();
       config.loggingSettings.modLogChannel = null;
       const json = toJson(makeInput("moderation", { config }));
       expect(json.accent_color).toBe(Color.Info);
       expect(allText(json)).toContain(
-        "<:warning:1400000000000000002> **Timeout** · `/timeout` and right-click timeouts\n-# Right-click timeouts need the mod log turned on\n> Please review",
+        "<:warning:1400000000000000002> **Timeout** · `/timeout` and Discord timeouts\n-# Discord timeouts need the mod log turned on\n> Please review",
       );
     });
 
@@ -609,6 +624,19 @@ describe("buildSettingsPanel", () => {
       expect(allText(json)).toContain("Choose a review channel");
     });
 
+    test("a divider separates the tabs from the feature heading and its parent action", () => {
+      const json = toJson(
+        feature("screening", { ...fresh(), screening: SCREENING }),
+        feedbackButton(),
+      );
+      const [, separator, heading] = children(json);
+      expect(separator.type).toBe(14);
+      expect(heading.type).toBe(9);
+      expect(heading.accessory?.label).toBe("← AutoMod");
+      expect(allText(heading)).toContain("### Member screening");
+      expect(buttons(json).some((b) => b.label === "Feedback")).toBe(false);
+    });
+
     test("IP grabber links get their own Discord AutoMod group", () => {
       const json = toJson(
         feature("ip-grabbers", {
@@ -620,7 +648,7 @@ describe("buildSettingsPanel", () => {
 
       expect(text).not.toContain("Scam images");
       expect(text).toContain("Discord AutoMod");
-      expect(text).toContain("**IP grabber links** · 25 domains");
+      expect(text).toContain("**25 domains**");
       expect(text).not.toContain("synced");
       expect(
         buttons(json).some((b) => b.custom_id === "settings:edit:ip-grabbers"),
@@ -636,7 +664,7 @@ describe("buildSettingsPanel", () => {
           }),
         ),
       );
-      expect(off).toContain("**IP grabber links** · Off");
+      expect(off).toContain("**Off**");
 
       const deleted = allText(
         toJson(
@@ -650,7 +678,7 @@ describe("buildSettingsPanel", () => {
           }),
         ),
       );
-      expect(deleted).toContain("**IP grabber links** · Needs attention");
+      expect(deleted).toContain("**Needs attention**");
       expect(deleted).toContain(
         "The AutoMod rule was deleted, pick another one",
       );
@@ -694,14 +722,16 @@ describe("buildSettingsPanel", () => {
         ],
       };
       const index = allText(toJson(makeInput("automod", fixture)));
-      expect(index).toContain("Fix alerts");
+      expect(
+        buttons(toJson(makeInput("automod", fixture))).map((b) => b.label),
+      ).toContain("Fix alerts channel");
       expect(index).toContain("Member screening** · Needs attention");
       const json = toJson(feature("screening", fixture));
       expect(json.accent_color).toBe(Color.Warning);
       const text = allText(json);
       expect(text).not.toContain(CH.alerts);
       expect(text).toContain(
-        `<:warning:1400000000000000002> **Member screening** · Needs attention\nReviews in <#${CH.screening}> · Avatars on\n-# sushii can't post there: needs Send Messages`,
+        `<:warning:1400000000000000002> **Needs attention**\nReviews in <#${CH.screening}> · Avatars on\n-# sushii can't post there: needs Send Messages`,
       );
       expect(allText(toJson(feature("spam", fixture)))).toContain(
         "**Alerts** · Channel deleted\n-# Pick a new alerts channel.",
@@ -729,9 +759,7 @@ describe("buildSettingsPanel", () => {
     test("fresh", () => {
       const json = toJson(feature("scam", fresh()));
       const text = allText(json);
-      expect(text).toContain(
-        "<:minus_silhouette:1400000000000000003> **Scam images** · Off",
-      );
+      expect(text).toContain("<:minus_silhouette:1400000000000000003> **Off**");
       expect(text).toContain("**Exempt roles** · None");
       expect(text).toContain("**Alerts** · Off");
       expect(text).not.toContain("<:enabled");
@@ -759,7 +787,7 @@ describe("buildSettingsPanel", () => {
       const text = allText(
         toJson(feature("scam", fresh(), { emojis: NO_EMOJIS })),
       );
-      expect(text).toContain("➖ **Scam images** · Off");
+      expect(text).toContain("➖ **Off**");
       expect(text).toContain("\n**Exempt roles** · None");
     });
   });
@@ -1074,7 +1102,7 @@ describe("emoji fallbacks", () => {
     const text = allText(json);
     expect(text).toContain(`⚠️ **Mod log** · <#${CH.staff}>`);
     expect(text).toContain("➖ **Reaction log** · Off");
-    expect(tabButtons(json)[1].emoji).toMatchObject({ name: "⚠️" });
+    expect(tabButtons(json).every((t) => !t.emoji)).toBe(true);
   });
 });
 

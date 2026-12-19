@@ -159,7 +159,17 @@ test("panel previews, tests and saves a custom rule only on confirmation", async
     { savePolicies },
     {
       reserveTest,
-      preview: async () => ({ checked: 0, review: 0, delete: 0, timeout: 0 }),
+      recentMatches: async () =>
+        ["3", "4", "5"].map((channelId) => ({
+          channelId,
+          messageId: "90",
+          flagged: true,
+          deleted: false,
+          score: 0.97,
+          excerpt: "private excerpt " + channelId,
+          reviewChannelId: channelId === "5" ? "6" : null,
+        })),
+      preview: async () => ({ checked: 3, review: 3, delete: 0, timeout: 0 }),
     },
     {
       classifyText,
@@ -224,6 +234,38 @@ test("panel previews, tests and saves a custom rule only on confirmation", async
       isStringSelectMenu: () => true,
       values: [value],
     });
+  await select("rule", "scam");
+  const before = edits.length;
+  const examples = mock(async (_payload: unknown) => undefined);
+  const viewMatches = (accessible: string[]) =>
+    click({
+      ...button("matches", null),
+      reply: examples,
+      member: {
+        permissions: base.member.permissions,
+        guild: { channels: { resolve: (id: string) => ({ id }) } },
+        permissionsIn: ({ id }: { id: string }) => ({
+          has: () => accessible.includes(id),
+        }),
+      },
+    });
+  await viewMatches(["3"]);
+  expect(examples.mock.calls[0][0]).toMatchObject({
+    flags: MessageFlags.Ephemeral,
+  });
+  await viewMatches(["2", "3", "5"]);
+  const privateReply = examples.mock.calls[1][0];
+  expect(privateReply).toMatchObject({
+    flags: [MessageFlags.IsComponentsV2, MessageFlags.Ephemeral],
+    allowedMentions: { parse: [] },
+  });
+  expect(JSON.stringify(privateReply)).toContain("private excerpt 3");
+  expect(JSON.stringify(privateReply)).not.toContain("private excerpt 4");
+  expect(JSON.stringify(privateReply)).not.toContain("private excerpt 5");
+  expect(edits).toHaveLength(before);
+  expect(JSON.stringify(session.render())).not.toContain("private excerpt");
+  expect(classifyText).not.toHaveBeenCalled();
+  await click(button("close", null));
   await click(button("add", fields("scam")));
   expect(edits.at(-1)).toContain("Fix rule");
   await click(button("back", null));
@@ -241,12 +283,14 @@ test("panel previews, tests and saves a custom rule only on confirmation", async
   expect(edits.at(-1)).toContain("Discard changes to Horse insults?");
   await click(button("back", null));
   expect(edits.at(-1)).toContain("Delete message** · On");
+  expect(classifyText).not.toHaveBeenCalled();
+  expect(reserveTest).not.toHaveBeenCalled();
   await click(button("test", { getTextInputValue: () => "A sample message" }));
   expect(edits.at(-1)).toContain("Would delete and time out");
   expect(edits.at(-1)).not.toContain("A sample message");
   expect(edits.at(-1)).toContain("Draft test · No action taken");
   expect(edits.at(-1)).toContain("Delete message** · On");
-  expect(edits.at(-1)).toContain("← Member screening");
+  expect(edits.at(-1)).toContain("← All rules");
   await click(button("disable:timeout", null));
   expect(edits.at(-1)).toContain("Would delete the message");
   expect(edits.at(-1)).not.toContain("Would delete and time out");
@@ -408,4 +452,28 @@ test("adding automation needs confirmation and disabling it does not", () => {
   expect(needsConfirmation({ original: both, policy: original, history })).toBe(
     false,
   );
+});
+
+test("seven-day projection explains the sample and separates overlapping actions", () => {
+  const original = valid(openRule(settings, "scam"));
+  const policy = {
+    ...original,
+    thresholds: { review: 0.7, delete: 0.9, timeout: 0.95 },
+  };
+  const editor = {
+    original,
+    policy,
+    history: { checked: 124, review: 8, delete: 4, timeout: 2 },
+  };
+  for (const confirm of [undefined, "automation"] as const) {
+    const text = rulesPanel(withRule(settings, editor), { editor, confirm })
+      .components[0].toJSON()
+      .components.flatMap((c) => ("content" in c ? [c.content] : []))
+      .join("\n");
+    expect(text).toContain("124 previously scored messages");
+    expect(text).toContain(
+      "• Flagged **8** for review\n• Deleted **4** messages\n• Applied **2** timeouts",
+    );
+    expect(text).toContain("One message can count toward multiple actions.");
+  }
 });
