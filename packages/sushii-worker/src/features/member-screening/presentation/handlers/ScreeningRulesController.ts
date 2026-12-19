@@ -1,25 +1,21 @@
 import {
-  type ButtonInteraction,
+  type ContainerBuilder,
   DiscordjsError,
   DiscordjsErrorCodes,
   type MessageComponentInteraction,
   MessageFlags,
   type ModalSubmitInteraction,
   PermissionFlagsBits as Permissions,
-  TextDisplayBuilder,
 } from "discord.js";
-import { match } from "path-to-regexp";
 import type { Logger } from "pino";
-
-import { ButtonHandler } from "@/shared/presentation/handlers";
 
 import {
   type EditableRule,
-  automated,
-  changeThreshold,
   customRule,
   dirty,
+  needsConfirmation,
   openRule,
+  setAction,
   withRule,
 } from "../../application/ScreeningRuleEditor";
 import type { ScreeningSettingsLookup } from "../../application/ScreeningSettingsLookup";
@@ -29,8 +25,8 @@ import { rulesFor } from "../../domain/rules";
 import type { DrizzleScreeningGuildRepository } from "../../infrastructure/DrizzleScreeningGuildRepository";
 import type { ScreeningPolicyStore } from "../../infrastructure/ScreeningPolicyStore";
 import {
+  RULES_PREFIX,
   type RulePanelState,
-  exactModal,
   ruleModal,
   rulesPanel,
   testModal,
@@ -48,43 +44,38 @@ function mayEdit(i: MessageComponentInteraction | ModalSubmitInteraction) {
 }
 const denied =
   "Screening rules require Manage Server, Manage Messages and Timeout Members.";
-const ownerOnly = {
-  content:
-    "Only the person who ran `/settings` can use this panel. Run `/settings` to open your own.",
-  flags: MessageFlags.Ephemeral as const,
-};
-const stale =
-  "Rules panel closed. Run `/settings` → AutoMod → Edit rules to reopen.";
+export { RULES_PREFIX };
+export interface RulesHost {
+  readonly ended: boolean;
+  resetIdle(): void;
+  home(): ContainerBuilder;
+  back(
+    i: MessageComponentInteraction | ModalSubmitInteraction,
+    notice?: string,
+  ): Promise<void>;
+}
+export interface RulesSession {
+  readonly atHome: boolean;
+  readonly revision: number;
+  render(): ReturnType<typeof rulesPanel>;
+  click(i: MessageComponentInteraction): Promise<void>;
+}
 
-export class ScreeningRulesButtonHandler extends ButtonHandler {
-  readonly customIDMatch = match("/screening/rules");
+export class ScreeningRulesController {
   constructor(
     private lookup: Pick<ScreeningSettingsLookup, "find">,
     private repo: Pick<DrizzleScreeningGuildRepository, "savePolicies">,
     private store: Pick<ScreeningPolicyStore, "reserveTest" | "preview">,
     private classifier: ScreeningClassifier | null,
     private logger: Logger,
-  ) {
-    super();
-  }
+  ) {}
 
-  async handleInteraction(start: ButtonInteraction) {
-    if (!start.inCachedGuild() || !mayEdit(start)) {
-      await start.reply({ content: denied, flags: MessageFlags.Ephemeral });
-      return;
-    }
-    if (start.message.interactionMetadata?.user.id !== start.user.id) {
-      await start.reply(ownerOnly);
-      return;
-    }
-    const guildId = start.guildId;
+  async open(
+    guildId: string,
+    host: RulesHost,
+  ): Promise<RulesSession | undefined> {
     const initial = await this.lookup.find(guildId);
     if (!initial || !this.classifier) {
-      await start.reply({
-        content:
-          "Enable screening with a review channel and a configured classifier first.",
-        flags: MessageFlags.Ephemeral,
-      });
       return;
     }
     const classifier = this.classifier;
@@ -94,7 +85,7 @@ export class ScreeningRulesButtonHandler extends ButtonHandler {
     let busy = false;
     const current = () =>
       state.editor ? withRule(saved, state.editor) : saved;
-    const render = () => rulesPanel(current(), state, start.user.id);
+    const render = () => rulesPanel(current(), state, host.home);
     const edit = async (
       policy: EditableRule,
       original = state.editor?.original,
@@ -104,41 +95,12 @@ export class ScreeningRulesButtonHandler extends ButtonHandler {
         policy.id,
         policy.thresholds,
       );
-      state = { editor: { original, policy, history } };
+      // The scores still apply when only thresholds changed.
+      const test =
+        state.editor?.policy.id === policy.id ? state.test : undefined;
+      state = { editor: { original, policy, history }, test };
     };
-    const response = await start.reply({
-      ...render(),
-      flags: MessageFlags.IsComponentsV2,
-      withResponse: true,
-    });
-    const msg = response.resource?.message;
-    if (!msg) {
-      return;
-    }
-    let latest: MessageComponentInteraction | ModalSubmitInteraction = start;
-    const collector = msg.createMessageComponentCollector({
-      idle: 10 * 60_000,
-      filter: async (i) => {
-        if (i.user.id === start.user.id) {
-          return true;
-        }
-        await i
-          .reply(ownerOnly)
-          .catch((err) =>
-            this.logger.debug(
-              { err },
-              "Could not reject screening interaction",
-            ),
-          );
-        return false;
-      },
-    });
-    collector.on("end", () => {
-      void latest
-        .editReply({ components: [new TextDisplayBuilder().setContent(stale)] })
-        .catch((err) => this.logger.debug({ err }, "Rules panel expired"));
-    });
-    collector.on("collect", async (i) => {
+    const click: RulesSession["click"] = async (i) => {
       let reply: MessageComponentInteraction | ModalSubmitInteraction = i;
       let locked = false;
       const revision = version;
@@ -148,16 +110,15 @@ export class ScreeningRulesButtonHandler extends ButtonHandler {
           return;
         }
         const { editor, confirm } = state;
-        const id = i.customId;
+        const id = i.customId.slice(RULES_PREFIX.length);
         const value = i.isStringSelectMenu() ? i.values[0] : undefined;
+        const [operation, action] = id.split(":");
         const modal =
           id === "test"
             ? testModal(state.test?.sample)
             : id === "add" || id === "retry" || id === "wording"
               ? ruleModal(editor, state.correction?.values)
-              : id === "review" && value === "exact"
-                ? exactModal(saved)
-                : null;
+              : null;
         if (modal) {
           await i.showModal(modal);
           const submit = await i.awaitModalSubmit({
@@ -168,6 +129,9 @@ export class ScreeningRulesButtonHandler extends ButtonHandler {
               s.guildId === guildId,
           });
           reply = submit;
+          if (!host.ended) {
+            host.resetIdle();
+          }
           if (!mayEdit(submit)) {
             await submit.reply({
               content: denied,
@@ -176,7 +140,7 @@ export class ScreeningRulesButtonHandler extends ButtonHandler {
             return;
           }
         }
-        if (busy || collector.ended || revision !== version) {
+        if (busy || host.ended || revision !== version) {
           await reply.reply({
             content: "This panel changed. Try again.",
             flags: MessageFlags.Ephemeral,
@@ -190,15 +154,29 @@ export class ScreeningRulesButtonHandler extends ButtonHandler {
         }
 
         if (!(await this.lookup.find(guildId))) {
-          await reply.reply({ content: stale, flags: MessageFlags.Ephemeral });
-          collector.stop();
+          await host.back(
+            reply,
+            "Screening is unavailable. Check the review channel.",
+          );
           return;
         }
         state.note = undefined;
-        if (id === "back") {
-          state = { editor };
+        if (id === "back" && state.correction) {
+          state.confirm = confirm === "discard" ? undefined : "discard";
+        } else if (id === "back") {
+          state = {
+            editor,
+            test: state.test,
+          };
         } else if (id === "close") {
-          state = {};
+          state =
+            editor && dirty(editor)
+              ? { editor, test: state.test, confirm: "discard" }
+              : {};
+        } else if (id === "discard" && confirm === "discard") {
+          state = state.correction ? { editor } : {};
+        } else if (id === "clearTest") {
+          state.test = undefined;
         } else if (id === "scores" && state.test) {
           state.test.expanded = !state.test.expanded;
         } else if (id === "rule" && value && !editor) {
@@ -211,31 +189,28 @@ export class ScreeningRulesButtonHandler extends ButtonHandler {
           editor?.original?.prompt &&
           !dirty(editor)
         ) {
-          state = { editor, confirm: "remove" };
+          state = { editor, test: state.test, confirm: "remove" };
         } else if (
           editor &&
-          (id === "review" || id === "delete" || id === "timeout")
+          !confirm &&
+          !state.correction &&
+          (operation === "enable" || operation === "disable") &&
+          (action === "review" || action === "delete" || action === "timeout")
         ) {
-          const input = reply.isModalSubmit()
-            ? reply.fields.getTextInputValue("percent")
-            : value;
-          if (input === undefined) {
-            return;
-          }
-          const policy = changeThreshold(saved, editor.policy, id, input);
-          if (typeof policy === "string") {
-            state.note = policy;
-          } else {
-            await edit(policy);
-          }
+          await edit(setAction(saved, editor, action, operation === "enable"));
         } else if (reply.isModalSubmit() && id === "test") {
-          state = { editor };
           const sample = reply.fields.getTextInputValue("text");
-          if (isTrivialMessage(sample)) {
-            state.note = "Screening skips messages without letters or numbers.";
-          } else if (!(await this.store.reserveTest(saved))) {
-            state.note =
-              "Wait 15 seconds between tests. Each server gets 20 per UTC day. Reopen if settings changed.";
+          const issue = isTrivialMessage(sample)
+            ? "Screening skips messages without letters or numbers."
+            : !(await this.store.reserveTest(saved))
+              ? "Wait 15 seconds between tests. Each server gets 20 per UTC day. Reopen if settings changed."
+              : null;
+          if (issue) {
+            await reply.reply({
+              content: issue,
+              flags: MessageFlags.Ephemeral,
+            });
+            return;
           } else {
             // defer: OpenRouter may take longer than Discord’s response window.
             await reply.deferUpdate();
@@ -260,24 +235,21 @@ export class ScreeningRulesButtonHandler extends ButtonHandler {
           editor &&
           id === "save" &&
           dirty(editor) &&
-          automated(editor.policy.thresholds)
+          needsConfirmation(editor)
         ) {
-          state = { editor, confirm: "automation" };
+          state = { editor, test: state.test, confirm: "automation" };
         } else if (
           editor &&
-          ((id === "save" &&
-            dirty(editor) &&
-            !automated(editor.policy.thresholds)) ||
+          ((id === "save" && dirty(editor) && !needsConfirmation(editor)) ||
             (id === "commit" && confirm === "automation") ||
             (id === "removeNow" && confirm === "remove"))
         ) {
           const next = withRule(saved, editor, id === "removeNow");
           if (!(await this.repo.savePolicies(saved, next.policies ?? []))) {
-            await reply.reply({
-              content: stale,
-              flags: MessageFlags.Ephemeral,
-            });
-            collector.stop();
+            await host.back(
+              reply,
+              "Settings changed. The latest settings are shown.",
+            );
             return;
           }
           this.logger.info(
@@ -298,13 +270,12 @@ export class ScreeningRulesButtonHandler extends ButtonHandler {
                 : "Changes saved for future messages.",
           };
         }
-        if (!collector.ended) {
+        if (!host.ended) {
           if (reply.deferred) {
             await reply.editReply(render());
           } else {
             await reply.update(render());
           }
-          latest = reply;
         }
       } catch (err) {
         if (
@@ -331,6 +302,16 @@ export class ScreeningRulesButtonHandler extends ButtonHandler {
           busy = false;
         }
       }
-    });
+    };
+    return {
+      click,
+      render,
+      get revision() {
+        return version;
+      },
+      get atHome() {
+        return !busy && !state.editor && !state.correction && !state.confirm;
+      },
+    };
   }
 }

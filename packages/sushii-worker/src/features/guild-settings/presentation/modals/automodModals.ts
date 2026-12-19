@@ -91,7 +91,7 @@ function buildScreeningModal(ctx: ModalContext): ModalBuilder {
     .addLabelComponents(
       channelSelectLabel({
         label: "Review channel",
-        description: `Where new members are posted for review. ${channelHint(state, channelId)}`,
+        description: `Where flagged messages and avatars go for review. ${channelHint(state, channelId)}`,
         defaults: channelId ? [channelId] : [],
       }),
       checkboxLabel({

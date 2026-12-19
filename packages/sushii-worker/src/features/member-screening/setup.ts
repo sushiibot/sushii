@@ -40,7 +40,7 @@ import { ScreeningMessageDeleteHandler } from "./presentation/events/ScreeningMe
 import { ScreeningMessageHandler } from "./presentation/events/ScreeningMessageHandler";
 import { ScreeningActionButtonHandler } from "./presentation/handlers/ScreeningActionButtonHandler";
 import { ScreeningIgnoreSelectHandler } from "./presentation/handlers/ScreeningIgnoreSelectHandler";
-import { ScreeningRulesButtonHandler } from "./presentation/handlers/ScreeningRulesButtonHandler";
+import { ScreeningRulesController } from "./presentation/handlers/ScreeningRulesController";
 
 export interface MemberScreeningFeatureOptions {
   client: Client;
@@ -57,6 +57,7 @@ export interface MemberScreeningFeatureOptions {
 interface MemberScreeningServices {
   /** Also the screening state reader for `/feature-flag list`. */
   settingsPort: ScreeningSettingsService;
+  rulesController: ScreeningRulesController;
   flagRepository: FeatureFlagRepository;
   /** For the message cache; resolves false instead of throwing when the lookup fails. */
   shouldCacheForScreening: (guildId: string) => Promise<boolean>;
@@ -189,13 +190,6 @@ export function setupMemberScreeningFeature({
     autocompletes: [],
     contextMenuHandlers: [],
     buttonHandlers: [
-      new ScreeningRulesButtonHandler(
-        activeSettings,
-        guildRepository,
-        policyStore,
-        openRouterApiKey ? classifier : null,
-        logger,
-      ),
       new ScreeningActionButtonHandler(
         moderationService,
         verdictRepository,
@@ -224,6 +218,13 @@ export function setupMemberScreeningFeature({
     ],
     services: {
       settingsPort,
+      rulesController: new ScreeningRulesController(
+        activeSettings,
+        guildRepository,
+        policyStore,
+        openRouterApiKey ? classifier : null,
+        logger,
+      ),
       flagRepository,
       // Without a key nothing is screened, so other members' messages aren't needed as context.
       shouldCacheForScreening: async (guildId) =>

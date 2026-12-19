@@ -438,6 +438,7 @@ export function registerFeatures(
     logger,
     botEmojiRepository: botEmojiFeature.services.botEmojiRepository,
     screeningSettings: memberScreeningFeature.services.settingsPort,
+    screeningRules: memberScreeningFeature.services.rulesController,
     ipGrabberSettings: ipGrabberLinksFeature.services.settingsPort,
     sushiiUpdatesAvailable: sushiiUpdatesFeature.available,
   });

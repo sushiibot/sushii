@@ -28,6 +28,11 @@ import type {
   ScreeningSettingsPort,
   ScreeningSettingsState,
 } from "@/features/member-screening/application/ScreeningSettingsPort";
+import { defaultScreeningSettings } from "@/features/member-screening/domain/types";
+import {
+  RULES_PREFIX,
+  ScreeningRulesController,
+} from "@/features/member-screening/presentation/handlers/ScreeningRulesController";
 import { MessageLogBlock } from "@/features/message-log/domain/entities/MessageLogBlock";
 import { GuildConfig } from "@/shared/domain/entities/GuildConfig";
 
@@ -180,6 +185,36 @@ function createCommand(
       port,
       ipGrabbers,
       false,
+      new ScreeningRulesController(
+        {
+          find: async () => ({
+            ...defaultScreeningSettings(GUILD_ID),
+            enabled: true,
+            logChannelId: CH.screening,
+          }),
+        },
+        { savePolicies: async () => true },
+        {
+          reserveTest: async () => true,
+          preview: async () => ({
+            checked: 0,
+            review: 0,
+            delete: 0,
+            timeout: 0,
+          }),
+        },
+        {
+          classifyText: async () => ({
+            scores: { scam: 0.96 },
+            model: "test",
+            cost: 0,
+          }),
+          classifyImage: async () => {
+            throw new Error("Unexpected image");
+          },
+        },
+        logger as unknown as Logger,
+      ),
       0,
     ),
     logger,
@@ -287,16 +322,15 @@ function createButton(
   });
   const interaction = {
     id: "567890123456789012",
-    customId: customId.startsWith("settings:tab:")
-      ? settingsIds.navigation
-      : customId,
-    values: [customId],
+    member: { permissions: { has: () => true } },
+    isModalSubmit: () => false,
+    customId,
     user: { id: userId },
     guildId: GUILD_ID,
     guild: panel.guild,
     inCachedGuild: () => true,
-    isButton: () => !customId.startsWith("settings:tab:"),
-    isStringSelectMenu: () => customId.startsWith("settings:tab:"),
+    isButton: () => true,
+    isStringSelectMenu: () => false,
     deferred: false,
     replied: false,
     deferUpdate,
@@ -421,7 +455,7 @@ describe("SettingsCommand", () => {
     expect(footer.custom_id).toBe("feedback/panel/settings.overview");
     const { filter } = panel.createCollector.mock.calls[0][0];
     expect(filter({ customId: footer.custom_id })).toBe(false);
-    expect(filter({ customId: settingsIds.navigation })).toBe(true);
+    expect(filter({ customId: settingsIds.tab("logging") })).toBe(true);
   });
 
   test("settings footers link to feedback for the selected tab", async () => {
@@ -439,6 +473,69 @@ describe("SettingsCommand", () => {
       expect(footer.custom_id).toBe(`feedback/panel/settings.${tab}`);
       expect(footer.disabled).not.toBe(true);
     }
+  });
+
+  test("one public settings message goes from Overview into a rule and back, gated to the sender", async () => {
+    port.state = {
+      enabled: true,
+      logChannelId: CH.screening,
+      checkAvatars: true,
+    };
+    const panel = startPanel(createCommand(port).command);
+    await panel.run();
+    const visit = async (id: string, value?: string) => {
+      const control = createButton(panel, id);
+      await panel.collect(
+        value
+          ? ({
+              ...control.interaction,
+              isButton: () => false,
+              isStringSelectMenu: () => true,
+              values: [value],
+            } as unknown as MessageComponentInteraction)
+          : control.interaction,
+      );
+      expect(control.reply).not.toHaveBeenCalled();
+      return json(control.update.mock.calls[0][0]);
+    };
+    expect(await visit(settingsIds.tab("automod"))).toContain(
+      "Choose a feature",
+    );
+    const home = await visit(settingsIds.automod, "screening");
+    expect(home).toContain("Choose a rule");
+    expect(home).toContain("Fix channel");
+    expect(home).toContain("← AutoMod");
+    expect(home).not.toContain("settings:open-rules");
+    const old = createButton(panel, settingsIds.edit("screening"));
+    const submission = createSubmission([
+      channelSelect("channel", []),
+      { type: ComponentType.Checkbox, custom_id: "avatars", value: false },
+    ]);
+    old.awaitModalSubmit.mockImplementation(async () => {
+      expect(await visit(RULES_PREFIX + "rule", "scam")).toContain(
+        "← Member screening",
+      );
+      return submission.submission;
+    });
+    await panel.collect(old.interaction);
+    expect(port.setLogChannel).not.toHaveBeenCalled();
+    expect(submission.update).not.toHaveBeenCalled();
+    expect(submission.reply.mock.calls[0][0]).toMatchObject({
+      flags: MessageFlags.Ephemeral,
+    });
+    const other = createButton(panel, RULES_PREFIX + "close", OTHER_USER_ID);
+    await panel.collect(other.interaction);
+    expect(other.update).not.toHaveBeenCalled();
+    expect(other.reply.mock.calls[0][0]).toMatchObject({
+      flags: MessageFlags.Ephemeral,
+    });
+    const returned = await visit(RULES_PREFIX + "close");
+    expect(returned).toContain("Choose a rule");
+    expect(returned).toContain("← AutoMod");
+    expect(returned).toContain(settingsIds.edit("screening"));
+    expect(await visit(settingsIds.automod)).toContain("Choose a feature");
+    expect(await visit(settingsIds.tab("overview"))).toContain("More setup");
+    expect(panel.reply).toHaveBeenCalledTimes(1);
   });
 
   test("AutoMod opens one feature, keeps it after a toggle and returns to the list", async () => {
@@ -459,7 +556,7 @@ describe("SettingsCommand", () => {
     expect(detail).toContain("feedback/panel/settings.automod");
     const toggle = createButton(panel, settingsIds.toggle("spam"));
     await panel.collect(toggle.interaction);
-    expect(json(toggle.update.mock.calls[0][0])).toContain("Back to AutoMod");
+    expect(json(toggle.update.mock.calls[0][0])).toContain("← AutoMod");
     const back = createButton(panel, settingsIds.automod);
     await panel.collect(back.interaction);
     const index = json(back.update.mock.calls[0][0]);
@@ -670,7 +767,21 @@ describe("SettingsCommand", () => {
     submitWith(edit, responses.submission);
 
     await panel.run();
+    await panel.collect(
+      createButton(panel, settingsIds.tab("automod")).interaction,
+    );
+    const feature = createButton(panel, settingsIds.automod);
+    await panel.collect({
+      ...feature.interaction,
+      isButton: () => false,
+      isStringSelectMenu: () => true,
+      values: ["screening"],
+    } as unknown as MessageComponentInteraction);
+    const before = json(feature.update.mock.calls[0][0]);
+    expect(before).toContain("Set up");
+    expect(before).not.toContain("Choose a rule");
     await panel.collect(edit.interaction);
+    expect(json(responses.update.mock.calls[0][0])).toContain("Choose a rule");
 
     expect(port.setLogChannel).toHaveBeenCalledWith(GUILD_ID, CH.screening);
     expect(port.setCheckAvatars).toHaveBeenCalledWith(GUILD_ID, false);

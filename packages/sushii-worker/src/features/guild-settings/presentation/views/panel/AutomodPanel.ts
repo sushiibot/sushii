@@ -1,6 +1,6 @@
 import {
   ActionRowBuilder,
-  ButtonBuilder,
+  type ButtonBuilder,
   ButtonStyle,
   type ContainerBuilder,
   StringSelectMenuBuilder,
@@ -15,7 +15,6 @@ import {
   divider,
   editButton,
   rowSection,
-  rowText,
   smallText,
   statusIcon,
   text,
@@ -24,7 +23,7 @@ import {
 import type { PanelInput } from "./panelTypes";
 
 const features = {
-  screening: ["Member screening", "Check first messages and avatars."],
+  screening: ["Member screening", "Check new members’ messages and avatars."],
   scam: ["Scam images", "Match uploads against known scams."],
   spam: ["Cross-channel spam", "Catch identical posts in 3+ channels."],
   "ip-grabbers": ["IP grabber links", "Flag links that track IP addresses."],
@@ -93,8 +92,8 @@ export function addAutomodPanel(
     const state = states.screening;
     const broken = state.kind === "attention";
     const active = screening.enabled && !!screening.logChannelId;
-    container.addTextDisplayComponents(
-      rowText({
+    container.addSectionComponents(
+      rowSection({
         icon: statusIcon(emojis, state.kind),
         name: "Member screening",
         value: broken ? "Needs attention" : active ? "On" : "Off",
@@ -102,36 +101,17 @@ export function addAutomodPanel(
           broken && state.problem.kind === "missing_channel"
             ? null
             : active && screening.logChannelId
-              ? `Reviews in ${channelMention(screening.logChannelId)}${screening.checkAvatars ? " · Avatars on" : ""}`
+              ? `Reviews in ${channelMention(screening.logChannelId)} · Avatars ${screening.checkAvatars ? "on" : "off"}`
               : "Choose a review channel to enable rules.",
           warning(state, null),
         ],
+        accessory: editButton("screening", expired)
+          .setLabel(broken ? "Fix channel" : active ? "Edit setup" : "Set up")
+          .setStyle(
+            active && !broken ? ButtonStyle.Secondary : ButtonStyle.Primary,
+          ),
       }),
     );
-    const controls = new ActionRowBuilder<ButtonBuilder>();
-    if (active) {
-      controls.addComponents(
-        new ButtonBuilder()
-          .setCustomId("/screening/rules")
-          .setLabel("Edit rules")
-          .setStyle(broken ? ButtonStyle.Secondary : ButtonStyle.Primary)
-          .setDisabled(expired),
-      );
-    }
-    controls.addComponents(
-      editButton("screening", expired)
-        .setLabel(
-          broken
-            ? "Fix channel"
-            : active
-              ? "Channel & avatars"
-              : "Set up screening",
-        )
-        .setStyle(
-          active && !broken ? ButtonStyle.Secondary : ButtonStyle.Primary,
-        ),
-    );
-    container.addActionRowComponents(controls);
     return;
   }
 

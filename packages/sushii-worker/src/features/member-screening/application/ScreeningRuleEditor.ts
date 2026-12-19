@@ -57,6 +57,17 @@ export function automated(t: RuleThresholds) {
   return t.delete !== null || t.timeout !== null;
 }
 
+export function needsConfirmation({ original, policy }: RuleEditor) {
+  return (["delete", "timeout"] as const).some((key) => {
+    const next = policy.thresholds[key];
+    const before = original?.thresholds[key];
+    return (
+      next !== null &&
+      (before == null || next < before || original?.prompt !== policy.prompt)
+    );
+  });
+}
+
 export function withRule(
   saved: ActiveScreeningSettings,
   editor: RuleEditor,
@@ -114,32 +125,20 @@ export function customRule(
   };
 }
 
-export function minimum(settings: ActiveScreeningSettings, key: RuleAction) {
-  return Math.max(
-    ACTION_MIN[key],
-    Math.ceil(settings.reviewThreshold * 100 - 1e-9),
-  );
-}
-
-export function changeThreshold(
+export function setAction(
   settings: ActiveScreeningSettings,
-  policy: EditableRule,
+  editor: RuleEditor,
   key: RuleAction,
-  input: string,
-): EditableRule | string {
-  const min = minimum(settings, key);
-  const value = input.trim().replace(/%$/, "");
-  if (
-    value !== "off" &&
-    (!/^\d{1,3}$/.test(value) || Number(value) < min || Number(value) > 100)
-  ) {
-    return `Enter a whole number from ${min} to 100.`;
-  }
+  enabled: boolean,
+): EditableRule {
+  const { policy, original } = editor;
+  // Preserve existing stricter settings when undoing a change in this draft.
+  const value =
+    policy.thresholds[key] ??
+    original?.thresholds[key] ??
+    Math.max(settings.reviewThreshold, ACTION_MIN[key] / 100);
   return {
     ...policy,
-    thresholds: {
-      ...policy.thresholds,
-      [key]: value === "off" ? null : Number(value) / 100,
-    },
+    thresholds: { ...policy.thresholds, [key]: enabled ? value : null },
   };
 }

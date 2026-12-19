@@ -1,13 +1,14 @@
 import { expect, mock, test } from "bun:test";
-import { type ButtonInteraction, MessageFlags } from "discord.js";
+import { ContainerBuilder, MessageFlags } from "discord.js";
 import pino from "pino";
 
 import {
   type EditableRule,
-  changeThreshold,
   customRule,
   dirty,
+  needsConfirmation,
   openRule,
+  setAction,
   withRule,
 } from "../../application/ScreeningRuleEditor";
 import { decide, rulesFor, topRule } from "../../domain/rules";
@@ -16,7 +17,10 @@ import {
   defaultScreeningSettings,
 } from "../../domain/types";
 import { ruleModal, rulesPanel, testModal } from "../views/ScreeningRulesPanel";
-import { ScreeningRulesButtonHandler } from "./ScreeningRulesButtonHandler";
+import {
+  RULES_PREFIX,
+  ScreeningRulesController,
+} from "./ScreeningRulesController";
 
 const settings = {
   ...defaultScreeningSettings("1"),
@@ -39,48 +43,50 @@ function valid(p: EditableRule | string | undefined) {
 test("automatic actions are explicit, bounded and independently reversible", () => {
   const scam = valid(openRule(settings, "scam"));
   expect(scam.thresholds).toEqual({ review: 0.7, delete: null, timeout: null });
-  for (const [action, threshold] of [
-    ["timeout", "ban"],
-    ["delete", "89"],
-    ["timeout", "94"],
-    ["timeout", "101"],
-    ["review", "69"],
-    ["delete", ""],
-  ] as const) {
-    expect(typeof changeThreshold(settings, scam, action, threshold)).toBe(
-      "string",
-    );
-  }
-  const deletion = valid(changeThreshold(settings, scam, "delete", "90"));
-  const both = valid(changeThreshold(settings, deletion, "timeout", "95"));
-  expect(both.thresholds).toEqual({ review: 0.7, delete: 0.9, timeout: 0.95 });
-  const timeout = valid(changeThreshold(settings, both, "delete", "off"));
-  expect(timeout.thresholds).toEqual({
-    review: 0.7,
-    delete: null,
-    timeout: 0.95,
-  });
-  expect(valid(changeThreshold(settings, timeout, "timeout", "off"))).toEqual(
-    scam,
+  const deletion = setAction(
+    settings,
+    { policy: scam, history },
+    "delete",
+    true,
   );
+  const both = setAction(
+    settings,
+    { policy: deletion, history },
+    "timeout",
+    true,
+  );
+  expect(both.thresholds).toEqual({ review: 0.7, delete: 0.9, timeout: 0.95 });
+  const strict = { ...settings, reviewThreshold: 0.98 };
   expect(
-    valid(changeThreshold(settings, scam, "review", "78%")).thresholds.review,
-  ).toBe(0.78);
+    setAction(strict, { policy: scam, history }, "timeout", true).thresholds
+      .timeout,
+  ).toBe(0.98);
+  const original = {
+    ...both,
+    thresholds: { ...both.thresholds, delete: 0.97 },
+  };
+  const off = setAction(
+    settings,
+    { original, policy: original, history },
+    "delete",
+    false,
+  );
+  expect(off.thresholds.delete).toBeNull();
   expect(
-    typeof changeThreshold(
-      { ...settings, reviewThreshold: 0.98 },
-      scam,
-      "timeout",
-      "97",
-    ),
-  ).toBe("string");
+    setAction(settings, { original, policy: off, history }, "delete", true),
+  ).toEqual(original);
 });
 test("wording edits preserve actions, isolate scores and restore the original ID on undo", () => {
   const original = valid(
     customRule(settings, undefined, "Horse insults", "No sexist comparisons"),
   );
   const saved = withRule(settings, { policy: original, history });
-  const policy = valid(changeThreshold(saved, original, "delete", "90"));
+  const policy = setAction(
+    saved,
+    { policy: original, history },
+    "delete",
+    true,
+  );
   const editor = { policy, original, history };
   expect(dirty(editor)).toBe(true);
   const renamed = valid(
@@ -148,7 +154,7 @@ test("panel previews, tests and saves a custom rule only on confirmation", async
       scores: { [rules.at(-1)?.id ?? "missing"]: 0.97 },
     }),
   );
-  const handler = new ScreeningRulesButtonHandler(
+  const handler = new ScreeningRulesController(
     { find: async () => settings },
     { savePolicies },
     {
@@ -163,14 +169,6 @@ test("panel previews, tests and saves a custom rule only on confirmation", async
     },
     pino({ level: "silent" }),
   );
-  let click!: (i: unknown) => Promise<void>;
-  const collector = {
-    on: (event: string, fn: typeof click) => {
-      if (event === "collect") {
-        click = fn;
-      }
-    },
-  };
   const edits: string[] = [];
   const base = {
     member: { permissions: { has: () => true } },
@@ -183,47 +181,32 @@ test("panel previews, tests and saves a custom rule only on confirmation", async
       this.deferred = true;
     },
   };
-  const message = { interactionMetadata: { user: base.user } };
+  const back = mock(async () => undefined);
+  const host = {
+    ended: false,
+    back,
+    resetIdle: () => undefined,
+    home: () => new ContainerBuilder(),
+  };
   const rejected = mock(async (_payload: unknown) => undefined);
-  await handler.handleInteraction({
+  const session = await handler.open("1", host);
+  if (!session) throw new Error("Missing session");
+  const click = (i: unknown) =>
+    session.click(i as Parameters<typeof session.click>[0]);
+  expect(session.atHome).toBe(true);
+  expect(JSON.stringify(session.render())).toContain("Choose a rule");
+  expect(JSON.stringify(session.render())).not.toContain("Only <@");
+  await click({
     ...base,
-    message,
-    user: { id: "11" },
+    member: { permissions: { has: () => false } },
     reply: rejected,
-  } as unknown as ButtonInteraction);
+  });
   expect(rejected.mock.calls[0][0]).toMatchObject({
     flags: MessageFlags.Ephemeral,
   });
-  let filter!: (i: unknown) => Promise<boolean>;
-  const open = mock(async (_payload: unknown) => ({
-    resource: {
-      message: {
-        createMessageComponentCollector: (options: {
-          filter: typeof filter;
-        }) => {
-          filter = options.filter;
-          return collector;
-        },
-      },
-    },
-  }));
-  await handler.handleInteraction({
-    ...base,
-    message,
-    reply: open,
-  } as unknown as ButtonInteraction);
-  expect(open.mock.calls[0][0]).toMatchObject({
-    flags: MessageFlags.IsComponentsV2,
-  });
-  expect(JSON.stringify(open.mock.calls[0][0])).toContain("Only <@10>");
-  expect(await filter({ ...base, user: { id: "11" }, reply: rejected })).toBe(
-    false,
-  );
-  expect(rejected).toHaveBeenCalledTimes(2);
-  expect(await filter(base)).toBe(true);
   const button = (customId: string, values: unknown) => ({
     ...base,
-    customId,
+    customId: RULES_PREFIX + customId,
     isStringSelectMenu: () => false,
     isModalSubmit: () => false,
     showModal: async () => undefined,
@@ -232,6 +215,7 @@ test("panel previews, tests and saves a custom rule only on confirmation", async
       isModalSubmit: () => true,
       isFromMessage: () => true,
       fields: values,
+      reply: rejected,
     }),
   });
   const select = (customId: string, value: string) =>
@@ -242,16 +226,38 @@ test("panel previews, tests and saves a custom rule only on confirmation", async
     });
   await click(button("add", fields("scam")));
   expect(edits.at(-1)).toContain("Fix rule");
+  await click(button("back", null));
+  expect(edits.at(-1)).toContain("Discard your entries?");
+  await click(button("back", null));
+  expect(edits.at(-1)).toContain("Fix rule");
   await click(button("retry", fields()));
-  expect(edits.at(-1)).toContain("Delete · Off");
+  expect(edits.at(-1)).toContain("Delete message** · Off");
   await select("delete", "90");
-  await select("timeout", "95");
+  expect(edits.at(-1)).toContain("Delete message** · Off");
+  await click(button("enable:delete", null));
+  await click(button("enable:timeout", null));
   expect(edits.at(-1)).toContain("Unsaved changes");
+  await click(button("close", null));
+  expect(edits.at(-1)).toContain("Discard changes to Horse insults?");
+  await click(button("back", null));
+  expect(edits.at(-1)).toContain("Delete message** · On");
   await click(button("test", { getTextInputValue: () => "A sample message" }));
   expect(edits.at(-1)).toContain("Would delete and time out");
   expect(edits.at(-1)).not.toContain("A sample message");
-  expect(edits.at(-1)).toContain("Includes your unsaved changes");
+  expect(edits.at(-1)).toContain("Draft test · No action taken");
+  expect(edits.at(-1)).toContain("Delete message** · On");
+  expect(edits.at(-1)).toContain("← Member screening");
+  await click(button("disable:timeout", null));
+  expect(edits.at(-1)).toContain("Would delete the message");
+  expect(edits.at(-1)).not.toContain("Would delete and time out");
+  await click(button("enable:timeout", null));
+  expect(edits.at(-1)).toContain("Would delete and time out");
+  expect(classifyText).toHaveBeenCalledTimes(1);
   expect(edits.at(-1)).not.toContain("Self-promotion");
+  await click(button("save", null));
+  expect(edits.at(-1)).toContain("← Horse insults");
+  await click(button("back", null));
+  expect(edits.at(-1)).toContain("Would delete and time out");
   await click(button("scores", null));
   expect(edits.at(-1)).toContain("Self-promotion");
   expect(classifyText).toHaveBeenCalledTimes(1);
@@ -259,12 +265,19 @@ test("panel previews, tests and saves a custom rule only on confirmation", async
   reserveTest.mockResolvedValue(false);
   await click(button("test", { getTextInputValue: () => "another message" }));
   expect(classifyText).toHaveBeenCalledTimes(1);
-  expect(edits.at(-1)).toContain("Wait 15 seconds");
+  expect(rejected.mock.calls.at(-1)?.[0]).toMatchObject({
+    content: expect.stringContaining("Wait 15 seconds"),
+    flags: MessageFlags.Ephemeral,
+  });
+  expect(edits.at(-1)).toContain("Would delete");
+  await click(button("clearTest", null));
   expect(edits.at(-1)).not.toContain("Would delete");
   expect(edits.at(-1)).toContain("Unsaved changes");
   await click(button("save", null));
   expect(edits.at(-1)).toContain("Save automatic actions?");
-  expect(edits.at(-1)).toContain("At 95%+ both actions run.");
+  expect(edits.at(-1)).toContain(
+    "Only stronger matches also trigger a timeout.",
+  );
   expect(savePolicies).not.toHaveBeenCalled();
   await click(button("back", null));
   await click(button("commit", null));
@@ -283,6 +296,8 @@ test("panel previews, tests and saves a custom rule only on confirmation", async
   expect(edits.at(-1)).toContain("Remove Horse insults?");
   await click(button("removeNow", null));
   expect(savePolicies.mock.calls[1][1]).toEqual([]);
+  expect(session.atHome).toBe(true);
+  expect(edits.at(-1)).toContain("Choose a rule");
 });
 
 test("one rule escalates at each inclusive boundary", () => {
@@ -307,34 +322,35 @@ test("one rule escalates at each inclusive boundary", () => {
   expect(check(0.95).flagged).toBe(true);
 });
 test("standalone review, delete and timeout can be disabled independently", () => {
-  const run = (deletion: string, timeout: string) => {
-    let p = valid(openRule(settings, "scam"));
-    p = valid(changeThreshold(settings, p, "review", "off"));
-    p = valid(changeThreshold(settings, p, "delete", deletion));
-    p = valid(changeThreshold(settings, p, "timeout", timeout));
-    return decide({ ...settings, policies: [p] }, { scam: 1 });
+  const run = (deletion: boolean, timeout: boolean) => {
+    let policy = valid(openRule(settings, "scam"));
+    policy = setAction(settings, { policy, history }, "review", false);
+    policy = setAction(settings, { policy, history }, "delete", deletion);
+    policy = setAction(settings, { policy, history }, "timeout", timeout);
+    return decide({ ...settings, policies: [policy] }, { scam: 1 });
   };
-  expect(run("off", "off").flagged).toBe(false);
-  expect(run("off", "95").actions.map((a) => a.action)).toEqual(["timeout"]);
-  expect(run("90", "off").actions.map((a) => a.action)).toEqual(["delete"]);
+  expect(run(false, false).flagged).toBe(false);
+  expect(run(false, true).actions.map((a) => a.action)).toEqual(["timeout"]);
+  expect(run(true, false).actions.map((a) => a.action)).toEqual(["delete"]);
 });
 test("mobile overview explains enforcement without repeating every setting", () => {
   const panel = rulesPanel(settings).components[0].toJSON();
   const content = panel.components
     .flatMap((c) => ("content" in c ? [c.content] : []))
     .join("\n");
-  expect(content.match(/70%/g)).toHaveLength(1);
+  expect(JSON.stringify(panel)).not.toContain("%");
   expect(content).toContain("Review only");
-  expect(content).toContain("No automatic actions");
+  expect(content).not.toContain("Screening rules");
   expect(content.length).toBeLessThan(200);
-  expect(panel.components).toHaveLength(3);
+  expect(panel.components).toHaveLength(4);
 });
-test("near misses show the next threshold and stale scores never trigger disabled rules", () => {
+test("near misses show the score only and stale scores never trigger disabled rules", () => {
   const policy = valid(openRule(settings, "scam"));
   const test = { sample: "Sample", scores: { scam: 0.69 }, expanded: false };
   const detail = rulesPanel(settings, { editor: { policy, history }, test });
-  expect(JSON.stringify(detail)).toContain("Review at 70%");
-  const off = valid(changeThreshold(settings, policy, "review", "off"));
+  expect(JSON.stringify(detail)).toContain("69%");
+  expect(JSON.stringify(detail)).not.toContain("70%");
+  const off = setAction(settings, { policy, history }, "review", false);
   expect(
     JSON.stringify(rulesPanel({ ...settings, policies: [off] }, { test })),
   ).toContain("Off");
@@ -349,7 +365,12 @@ test("invalid input can be corrected without retyping the prompt", () => {
 
 test("confirmation explains when a timeout leaves the message visible", () => {
   const original = valid(openRule(settings, "scam"));
-  const timeout = valid(changeThreshold(settings, original, "timeout", "95"));
+  const timeout = setAction(
+    settings,
+    { policy: original, history },
+    "timeout",
+    true,
+  );
   function confirm(policy: EditableRule) {
     const editor = { original, policy, history };
     return JSON.stringify(
@@ -357,45 +378,34 @@ test("confirmation explains when a timeout leaves the message visible", () => {
     );
   }
   expect(confirm(timeout)).toContain("The message stays visible.");
-  const both = confirm(
-    valid(changeThreshold(settings, timeout, "delete", "100")),
-  );
-  expect(both).toContain(
-    "Below the delete threshold, the message stays visible.",
-  );
-  expect(both).toContain("At 100% both actions run.");
-  expect(both).not.toContain("100%+");
+  const both = confirm({
+    ...timeout,
+    thresholds: { ...timeout.thresholds, delete: 1 },
+  });
+  expect(both).toContain("A timeout can leave the message visible.");
+  expect(both).not.toContain("%");
 });
-
-test("automatic actions offer five-point steps and preserve saved exceptions", () => {
-  const scam = valid(openRule(settings, "scam"));
-  function options(
-    key: "delete" | "timeout",
-    policy = scam,
-    original = policy,
-    reviewThreshold = 0.7,
-  ) {
-    const panel = rulesPanel(
-      { ...settings, reviewThreshold },
-      { editor: { policy, original, history } },
-    ).components[0].toJSON();
-    for (const row of panel.components) {
-      if ("components" in row) {
-        for (const menu of row.components) {
-          if ("options" in menu && menu.custom_id === key) {
-            return menu.options;
-          }
-        }
-      }
-    }
-    throw new Error("Missing action picker");
-  }
-  const values = (menu: ReturnType<typeof options>) => menu.map((o) => o.value);
-  expect(values(options("delete"))).toEqual(["off", "90", "95", "100"]);
-  expect(values(options("timeout"))).toEqual(["off", "95", "100"]);
-  expect(options("delete")[1].description).toContain("Broader coverage");
-  expect(values(options("delete", scam, scam, 0.96))).toEqual(["off", "100"]);
-  const saved = valid(changeThreshold(settings, scam, "delete", "93"));
-  expect(options("delete", saved).find((o) => o.default)?.value).toBe("93");
-  expect(values(options("delete", scam, saved))).toContain("93");
+test("editor has one switch per action and no threshold controls", () => {
+  const policy = valid(openRule(settings, "scam"));
+  const panel = JSON.stringify(
+    rulesPanel(settings, { editor: { original: policy, policy, history } }),
+  );
+  expect(panel).toContain("disable:review");
+  expect(panel).toContain("enable:delete");
+  expect(panel).toContain("enable:timeout");
+  expect(panel).not.toContain("%");
+  expect(panel).not.toContain("options");
+});
+test("adding automation needs confirmation and disabling it does not", () => {
+  const original = valid(openRule(settings, "scam"));
+  const both = setAction(
+    settings,
+    { policy: original, history },
+    "delete",
+    true,
+  );
+  expect(needsConfirmation({ original, policy: both, history })).toBe(true);
+  expect(needsConfirmation({ original: both, policy: original, history })).toBe(
+    false,
+  );
 });

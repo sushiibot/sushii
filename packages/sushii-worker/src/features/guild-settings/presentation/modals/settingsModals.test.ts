@@ -572,7 +572,7 @@ describe("buildSettingsModal", () => {
 
       expect(json.components[0].label).toBe("Review channel");
       expect(json.components[0].description).toBe(
-        "Where new members are posted for review. Clear it to turn off.",
+        "Where flagged messages and avatars go for review. Clear it to turn off.",
       );
       expect(labelComponent(json, 0).default_values).toEqual([
         { id: SCREENING_CHANNEL, type: "channel" },
@@ -593,7 +593,7 @@ describe("buildSettingsModal", () => {
 
       expect(labelComponent(json, 0).default_values).toBeUndefined();
       expect(json.components[0].description).toBe(
-        "Where new members are posted for review. Pick one to turn on.",
+        "Where flagged messages and avatars go for review. Pick one to turn on.",
       );
     });
 

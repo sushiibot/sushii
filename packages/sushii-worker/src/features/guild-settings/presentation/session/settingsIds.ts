@@ -57,7 +57,6 @@ function isOneOf<T extends string>(
 
 export const settingsIds = {
   automod: `${PREFIX}:automod`,
-  navigation: `${PREFIX}:navigate`,
   tab(tab: SettingsTab): string {
     return `${PREFIX}:tab:${tab}`;
   },

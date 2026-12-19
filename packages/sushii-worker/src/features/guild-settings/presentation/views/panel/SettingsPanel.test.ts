@@ -219,7 +219,7 @@ function buttons(node: JsonNode): JsonNode[] {
 }
 
 function tabButtons(node: JsonNode): JsonNode[] {
-  return children(children(node)[0])[0].options as JsonNode[];
+  return children(children(node)[0]);
 }
 
 function feedbackButton(): ButtonBuilder {
@@ -229,7 +229,7 @@ function feedbackButton(): ButtonBuilder {
     .setStyle(ButtonStyle.Secondary);
 }
 
-const TABS = "1(3)";
+const TABS = "1(2,2,2,2,2)";
 const SEP = "14";
 const ROW = "9(10,2)";
 const FOOTER = ROW;
@@ -276,8 +276,8 @@ describe("buildSettingsPanel", () => {
         }),
         feedbackButton(),
       );
-      expect(shape(json)).toBe("17(1(3),14,10,1(3))");
-      expect(buttons(json)).toHaveLength(0);
+      expect(shape(json)).toBe(`17(${TABS},14,10,1(3))`);
+      expect(buttons(json)).toHaveLength(5);
       const menu = json.components?.at(-1)?.components?.[0];
       expect((menu?.options as JsonNode[]).map((o) => o.value)).toEqual([
         "screening",
@@ -291,54 +291,33 @@ describe("buildSettingsPanel", () => {
   });
 
   describe("tab row", () => {
-    test("one navigation menu shows the current tab", () => {
+    test("all sections are visible with only the active section selected", () => {
       const tabs = tabButtons(toJson(makeInput("logging", typical())));
-      expect(tabs.map((b) => b.value)).toEqual(
+      expect(tabs.map((t) => t.custom_id)).toEqual(
         SETTINGS_TABS.map((t) => `settings:tab:${t}`),
       );
-      expect(tabs.filter((b) => b.default).map((b) => b.label)).toEqual([
+      expect(tabs.filter((t) => t.disabled).map((t) => t.label)).toEqual([
         "Logging",
       ]);
+      expect(
+        tabs.filter((t) => t.style === ButtonStyle.Primary).map((t) => t.label),
+      ).toEqual(["Logging"]);
+      expect(tabs.every((t) => !t.emoji)).toBe(true);
     });
-
-    test("category emojis, overview has none", () => {
-      const tabs = tabButtons(toJson(makeInput("overview", typical())));
-      expect(tabs.map((b) => (b.emoji as { name?: string })?.name)).toEqual([
-        undefined,
-        "logs",
-        "ban",
-        "shield",
-        "member_join",
-      ]);
-    });
-
-    test("tabs with attention swap to the warning emoji, overview stays bare", () => {
+    test("only sections needing attention get a warning icon", () => {
       const tabs = tabButtons(
         toJson(makeInput("overview", attentionFixture())),
       );
-      expect(tabs.map((b) => (b.emoji as { name?: string })?.name)).toEqual([
-        undefined,
-        "warning",
-        "ban",
-        "shield",
-        "member_join",
+      expect(tabs.filter((t) => t.emoji).map((t) => t.label)).toEqual([
+        "Logging",
       ]);
     });
-
     test("expired navigation is disabled", () => {
-      const panel = toJson(makeInput("logging", typical(), { expired: true }));
-      expect(children(children(panel)[0])[0].disabled).toBe(true);
-    });
-
-    test("missing emojis leave tabs bare", () => {
-      const tabs = tabButtons(
-        toJson(
-          makeInput("overview", attentionFixture(), { emojis: NO_EMOJIS }),
-        ),
-      );
-      for (const b of tabs) {
-        expect(b.emoji).toBeUndefined();
-      }
+      expect(
+        tabButtons(
+          toJson(makeInput("logging", typical(), { expired: true })),
+        ).every((t) => t.disabled),
+      ).toBe(true);
     });
   });
 
@@ -358,9 +337,7 @@ describe("buildSettingsPanel", () => {
       expect(allText(json)).toContain(
         "-# More setup: `/levelrole` · `/rolemenu` · `/schedule-config` · `/tag-admin`",
       );
-      expect(allText(json)).toContain(
-        "-# Changes save automatically · expires after 5 minutes idle",
-      );
+      expect(allText(json)).toContain("-# Panel closes after 5 minutes idle");
     });
 
     test("needs attention", () => {
@@ -623,12 +600,12 @@ describe("buildSettingsPanel", () => {
         }),
       );
       expect(
-        buttons(json).find((b) => b.custom_id === "/screening/rules"),
+        buttons(json).find((b) => b.custom_id === "settings:open-rules"),
       ).toBeUndefined();
       expect(
         buttons(json).find((b) => b.custom_id === "settings:edit:screening")
           ?.label,
-      ).toBe("Set up screening");
+      ).toBe("Set up");
       expect(allText(json)).toContain("Choose a review channel");
     });
 
@@ -1097,9 +1074,7 @@ describe("emoji fallbacks", () => {
     const text = allText(json);
     expect(text).toContain(`⚠️ **Mod log** · <#${CH.staff}>`);
     expect(text).toContain("➖ **Reaction log** · Off");
-    for (const b of tabButtons(json)) {
-      expect(b.emoji).toBeUndefined();
-    }
+    expect(tabButtons(json)[1].emoji).toMatchObject({ name: "⚠️" });
   });
 });
 

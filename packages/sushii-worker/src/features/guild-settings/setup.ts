@@ -4,6 +4,7 @@ import type { Logger } from "pino";
 import type { BotEmojiRepository } from "@/features/bot-emojis/domain";
 import type { IpGrabberSettingsPort } from "@/features/ip-grabber-links/application/IpGrabberSettingsPort";
 import type { ScreeningSettingsPort } from "@/features/member-screening/application/ScreeningSettingsPort";
+import type { ScreeningRulesController } from "@/features/member-screening/presentation/handlers/ScreeningRulesController";
 import type * as schema from "@/infrastructure/database/schema";
 import type { FeatureSetupWithServices } from "@/shared/types/FeatureSetup";
 
@@ -21,6 +22,7 @@ interface GuildSettingsDependencies {
   logger: Logger;
   botEmojiRepository: BotEmojiRepository;
   screeningSettings: ScreeningSettingsPort | null;
+  screeningRules: ScreeningRulesController;
   ipGrabberSettings: IpGrabberSettingsPort | null;
   sushiiUpdatesAvailable: boolean;
 }
@@ -67,6 +69,7 @@ export function createGuildSettingsCommands(
   screeningSettings: ScreeningSettingsPort | null,
   ipGrabberSettings: IpGrabberSettingsPort | null,
   sushiiUpdatesAvailable: boolean,
+  screeningRules: ScreeningRulesController,
 ) {
   const { guildSettingsService, messageLogBlockService } = services;
 
@@ -79,6 +82,7 @@ export function createGuildSettingsCommands(
       screeningSettings,
       ipGrabberSettings,
       sushiiUpdatesAvailable,
+      screeningRules,
     ),
   ];
 
@@ -103,6 +107,7 @@ export function setupGuildSettingsFeature({
   logger,
   botEmojiRepository,
   screeningSettings,
+  screeningRules,
   ipGrabberSettings,
   sushiiUpdatesAvailable,
 }: GuildSettingsDependencies): FeatureSetupWithServices<GuildSettingsServices> {
@@ -113,6 +118,7 @@ export function setupGuildSettingsFeature({
     screeningSettings,
     ipGrabberSettings,
     sushiiUpdatesAvailable,
+    screeningRules,
   );
   const events = createGuildSettingsEventHandlers(services, logger);
 

@@ -13,6 +13,7 @@ import {
   MessageFlags,
   PermissionFlagsBits,
   SlashCommandBuilder,
+  TextDisplayBuilder,
 } from "discord.js";
 import type { Logger } from "pino";
 
@@ -26,6 +27,11 @@ import type {
   ScreeningSettingsPort,
   ScreeningSettingsState,
 } from "@/features/member-screening/application/ScreeningSettingsPort";
+import {
+  RULES_PREFIX,
+  type RulesSession,
+  type ScreeningRulesController,
+} from "@/features/member-screening/presentation/handlers/ScreeningRulesController";
 import { buildInternalErrorContainer } from "@/interactions/responses/error";
 import type { GuildConfig } from "@/shared/domain/entities/GuildConfig";
 import { SlashCommandHandler } from "@/shared/presentation/handlers";
@@ -97,6 +103,9 @@ interface PanelSession {
   interaction: CommandInteraction;
   tab: SettingsTab;
   automodFeature?: AutomodFeature;
+  rules?: RulesSession;
+  openingRules?: boolean;
+  savingForm?: boolean;
   collector: { readonly ended: boolean; resetTimer(): void };
   /** What the user last saw; Edit builds and parses modals from it so it can showModal without I/O. */
   ctx: ModalContext;
@@ -131,6 +140,7 @@ export default class SettingsCommand extends SlashCommandHandler {
     private readonly screeningSettings: ScreeningSettingsPort | null,
     private readonly ipGrabberSettings: IpGrabberSettingsPort | null,
     private readonly sushiiUpdatesAvailable: boolean,
+    private readonly screeningRules: Pick<ScreeningRulesController, "open">,
     private readonly rejectionDeleteMs: number = REJECTION_DELETE_MS,
   ) {
     super();
@@ -228,45 +238,102 @@ export default class SettingsCommand extends SlashCommandHandler {
     tab: SettingsTab,
     expired: boolean,
     automodFeature?: AutomodFeature,
-  ): Promise<{ payload: PanelPayload; ctx: ModalContext }> {
+  ): Promise<{ build: () => PanelPayload; ctx: ModalContext }> {
     const [ctx, emojis] = await Promise.all([
       this.loadContext(interaction.guild),
       this.emojiRepository.getEmojis(EMOJI_NAMES),
     ]);
 
-    const payload = buildSettingsPanel(
-      {
-        tab,
-        automodFeature,
-        ...ctx,
-        emojis,
-        expired,
-        preview: {
-          userId: interaction.user.id,
-          username: interaction.user.username,
-          guildName: interaction.guild.name,
-          memberCount: interaction.guild.memberCount,
+    const build = () =>
+      buildSettingsPanel(
+        {
+          tab,
+          automodFeature,
+          ...ctx,
+          emojis,
+          expired,
+          preview: {
+            userId: interaction.user.id,
+            username: interaction.user.username,
+            guildName: interaction.guild.name,
+            memberCount: interaction.guild.memberCount,
+          },
         },
-      },
-      // An unsynced app emoji is "", which ButtonBuilder rejects.
-      buildFeedbackPanelButton(`settings.${tab}`, emojis.message || undefined),
-    );
+        // An unsynced app emoji is "", which ButtonBuilder rejects.
+        buildFeedbackPanelButton(
+          `settings.${tab}`,
+          emojis.message || undefined,
+        ),
+      );
 
-    return { payload, ctx };
+    return { build, ctx };
   }
 
   private async renderSession(
     session: PanelSession,
     expired: boolean,
   ): Promise<PanelPayload> {
-    const { payload, ctx } = await this.renderPanel(
+    const { build, ctx } = await this.renderPanel(
       session.interaction,
       session.tab,
       expired,
       session.automodFeature,
     );
     session.ctx = ctx;
-    return payload;
+    session.rules = undefined;
+    if (
+      expired ||
+      session.automodFeature !== "screening" ||
+      !ctx.screening?.enabled ||
+      !ctx.screening.logChannelId
+    ) {
+      return build();
+    }
+
+    session.openingRules = true;
+    try {
+      session.rules = await this.screeningRules.open(
+        session.interaction.guildId,
+        {
+          get ended() {
+            return (
+              session.collector.ended ||
+              session.ctx !== ctx ||
+              !!session.savingForm
+            );
+          },
+          resetIdle: () => session.collector.resetTimer(),
+          home: () => build().components[0],
+          back: async (reply, notice) => {
+            if (reply.isModalSubmit() && !reply.isFromMessage()) {
+              return;
+            }
+            const payload = await this.renderSession(session, false);
+            if (notice) {
+              payload.components[0].addTextDisplayComponents(
+                new TextDisplayBuilder().setContent(notice),
+              );
+            }
+            await reply.update(payload);
+          },
+        },
+      );
+      if (session.rules) {
+        return {
+          ...session.rules.render(),
+          flags: MessageFlags.IsComponentsV2,
+        };
+      }
+      const payload = build();
+      payload.components[0].addTextDisplayComponents(
+        new TextDisplayBuilder().setContent(
+          "Message rules are unavailable right now.",
+        ),
+      );
+      return payload;
+    } finally {
+      session.openingRules = false;
+    }
   }
 
   private async sendInternalError(
@@ -299,7 +366,7 @@ export default class SettingsCommand extends SlashCommandHandler {
   ): Promise<void> {
     const initial = await this.renderPanel(interaction, "overview", false);
     const response = await interaction.reply({
-      ...initial.payload,
+      ...initial.build(),
       withResponse: true,
     });
     const msg = response.resource?.message;
@@ -388,6 +455,31 @@ export default class SettingsCommand extends SlashCommandHandler {
     session: PanelSession,
     i: MessageComponentInteraction,
   ): Promise<void> {
+    if (session.openingRules || session.savingForm) {
+      await i.reply({
+        content: "Settings are updating. Try again in a moment.",
+        flags: MessageFlags.Ephemeral,
+      });
+      return;
+    }
+    if (i.customId.startsWith(RULES_PREFIX)) {
+      if (session.rules) {
+        await session.rules.click(i);
+      } else {
+        await i.reply({
+          content: "This panel changed. Open Member screening again.",
+          flags: MessageFlags.Ephemeral,
+        });
+      }
+      return;
+    }
+    if (session.rules && !session.rules.atHome) {
+      await i.reply({
+        content: "Return to Member screening before changing settings.",
+        flags: MessageFlags.Ephemeral,
+      });
+      return;
+    }
     if (
       session.tab === "automod" &&
       i.customId === settingsIds.automod &&
@@ -407,17 +499,13 @@ export default class SettingsCommand extends SlashCommandHandler {
       await i.update(await this.renderSession(session, false));
       return;
     }
-    const navigating =
-      i.customId === settingsIds.navigation && i.isStringSelectMenu();
-    const parsed = parseSettingsId(
-      navigating ? (i.values[0] ?? "") : i.customId,
-    );
+    const parsed = parseSettingsId(i.customId);
     if (!parsed || parsed.kind === "modal" || !i.inCachedGuild()) {
       throw new Error("Unexpected settings interaction", {
         cause: { customId: i.customId },
       });
     }
-    if (parsed.kind === "tab" && navigating) {
+    if (parsed.kind === "tab" && i.isButton()) {
       session.tab = parsed.tab;
       session.automodFeature = undefined;
       await i.update(await this.renderSession(session, false));
@@ -508,6 +596,7 @@ export default class SettingsCommand extends SlashCommandHandler {
     }
 
     const ctx = session.ctx;
+    const revision = session.rules?.revision;
     const submission = await openSettingsModal(
       i,
       buildSettingsModal(target, ctx),
@@ -518,6 +607,21 @@ export default class SettingsCommand extends SlashCommandHandler {
       return;
     }
 
+    // A form can be left open on another device while this message moves into Rules.
+    if (
+      session.ctx !== ctx ||
+      session.openingRules ||
+      session.rules?.revision !== revision ||
+      (session.rules && !session.rules.atHome) ||
+      session.savingForm
+    ) {
+      await submission.reply({
+        content: "This panel changed. Reopen the form to make changes.",
+        flags: MessageFlags.Ephemeral,
+      });
+      return;
+    }
+    session.savingForm = true;
     try {
       const patches = parseSettingsModal(target, submission, ctx);
       if (target === "ip-grabbers") {
@@ -554,6 +658,8 @@ export default class SettingsCommand extends SlashCommandHandler {
     } catch (err) {
       await this.sendInternalError(submission);
       throw err;
+    } finally {
+      session.savingForm = false;
     }
   }
 

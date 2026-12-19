@@ -6,8 +6,6 @@ import {
   ContainerBuilder,
   MessageFlags,
   SectionBuilder,
-  StringSelectMenuBuilder,
-  StringSelectMenuOptionBuilder,
 } from "discord.js";
 
 import Color from "@/utils/colors";
@@ -19,7 +17,6 @@ import { addLoggingPanel } from "./LoggingPanel";
 import { addModerationPanel } from "./ModerationPanel";
 import { addOverviewPanel } from "./OverviewPanel";
 import { addWelcomePanel } from "./WelcomePanel";
-import type { PanelEmojis } from "./panelParts";
 import { divider, emojiOrEmpty, text } from "./panelParts";
 import type { PanelInput } from "./panelTypes";
 
@@ -36,42 +33,27 @@ const TAB_LABELS: Record<SettingsTab, string> = {
   welcome: "Welcome",
 };
 
-const TAB_EMOJIS: Record<SettingsTab, keyof PanelEmojis | null> = {
-  overview: null,
-  logging: "logs",
-  moderation: "ban",
-  automod: "shield",
-  welcome: "member_join",
-};
-
-const FOOTER_TEXT =
-  "-# Changes save automatically · expires after 5 minutes idle";
+const FOOTER_TEXT = "-# Panel closes after 5 minutes idle";
 const EXPIRED_FOOTER_TEXT =
   "-# Expired after 5 minutes idle. Run `/settings` again to make changes.";
 
 function tabRow(input: PanelInput) {
-  const select = new StringSelectMenuBuilder()
-    .setCustomId(settingsIds.navigation)
-    .setPlaceholder("Choose settings")
-    .setDisabled(input.expired);
+  const row = new ActionRowBuilder<ButtonBuilder>();
   for (const tab of SETTINGS_TABS) {
-    const option = new StringSelectMenuOptionBuilder()
+    const active = input.tab === tab;
+    const button = new ButtonBuilder()
+      .setCustomId(settingsIds.tab(tab))
       .setLabel(TAB_LABELS[tab])
-      .setValue(settingsIds.tab(tab))
-      .setDefault(tab === input.tab);
-    const category = TAB_EMOJIS[tab];
-    const warning = category && input.status.tabAttention[tab];
-    const emojiName = warning ? "warning" : category;
-    const emoji = emojiName ? emojiOrEmpty(input.emojis, emojiName) : "";
-    if (emoji) {
-      option.setEmoji(emoji);
+      .setStyle(
+        active && !input.expired ? ButtonStyle.Primary : ButtonStyle.Secondary,
+      )
+      .setDisabled(active || input.expired);
+    if (tab !== "overview" && input.status.tabAttention[tab]) {
+      button.setEmoji(emojiOrEmpty(input.emojis, "warning") || "⚠️");
     }
-    if (warning) {
-      option.setDescription("Needs attention");
-    }
-    select.addOptions(option);
+    row.addComponents(button);
   }
-  return new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(select);
+  return row;
 }
 
 function addPage(container: ContainerBuilder, input: PanelInput): void {
@@ -110,7 +92,19 @@ export function buildSettingsPanel(
     input.tab === "automod" &&
     input.automodFeature &&
     availableFeatures(input).includes(input.automodFeature);
-  if (!detail) {
+  if (detail) {
+    const nav = new ActionRowBuilder<ButtonBuilder>().addComponents(
+      new ButtonBuilder()
+        .setCustomId(settingsIds.automod)
+        .setLabel("← AutoMod")
+        .setDisabled(input.expired)
+        .setStyle(ButtonStyle.Secondary),
+    );
+    if (footerAccessory && !input.expired) {
+      nav.addComponents(footerAccessory);
+    }
+    container.addActionRowComponents(nav);
+  } else {
     container.addActionRowComponents(tabRow(input));
     container.addSeparatorComponents(divider());
   }
@@ -123,18 +117,6 @@ export function buildSettingsPanel(
     allowedMentions: { parse: [] as [] },
   };
   if (input.tab === "automod" && !input.expired) {
-    if (detail) {
-      const nav = new ActionRowBuilder<ButtonBuilder>().addComponents(
-        new ButtonBuilder()
-          .setCustomId(settingsIds.automod)
-          .setLabel("Back to AutoMod")
-          .setStyle(ButtonStyle.Secondary),
-      );
-      if (footerAccessory) {
-        nav.addComponents(footerAccessory);
-      }
-      container.addActionRowComponents(nav);
-    }
     return payload;
   }
   container.addSeparatorComponents(divider());

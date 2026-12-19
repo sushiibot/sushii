@@ -23,14 +23,15 @@ any role it assigns or acts on.
 
 ### Open the settings panel
 
-{/* source: packages/sushii-worker/src/features/guild-settings/presentation/commands/SettingsCommand.ts#SettingsCommand.command @2efb7eae, packages/sushii-worker/src/features/guild-settings/presentation/views/panel/SettingsPanel.ts#TAB_LABELS @cb9542f2, packages/sushii-worker/src/features/guild-settings/presentation/views/panel/panelParts.ts#editButton @50070615, packages/sushii-worker/src/features/guild-settings/presentation/views/panel/panelParts.ts#toggleButton @ccc0b67d, packages/sushii-worker/src/features/guild-settings/presentation/views/panel/SettingsPanel.ts#FOOTER_TEXT @f0800697 */}
+{/* source: packages/sushii-worker/src/features/guild-settings/presentation/commands/SettingsCommand.ts#SettingsCommand.command @2efb7eae, packages/sushii-worker/src/features/guild-settings/presentation/views/panel/SettingsPanel.ts#TAB_LABELS @cb9542f2, packages/sushii-worker/src/features/guild-settings/presentation/views/panel/panelParts.ts#editButton @50070615, packages/sushii-worker/src/features/guild-settings/presentation/views/panel/panelParts.ts#toggleButton @ccc0b67d, packages/sushii-worker/src/features/guild-settings/presentation/views/panel/SettingsPanel.ts#FOOTER_TEXT @526e51f6 */}
 
-Run `/settings` and use the menu to choose **Overview**, **Logging**,
+Run `/settings` and use the buttons at the top to choose **Overview**, **Logging**,
 **Moderation**, **AutoMod**, or **Welcome**.
 
 Each row shows its current state and flags anything that needs attention.
 Click **Edit** to change a setting, or **Turn on** / **Turn off** for simple switches.
-Switches save immediately. In **AutoMod**, choose a feature to see its controls.
+Screening rule changes stay in draft until you save. Other switches save immediately. In **AutoMod**, choose a feature to see its controls.
+Use the arrow at the top left to go back one level. The panel closes after five minutes of inactivity.
 
 {/* source: packages/sushii-worker/src/features/guild-settings/presentation/views/panel/OverviewPanel.ts#attentionLine @06284cbd, packages/sushii-worker/src/features/guild-settings/presentation/views/panel/panelParts.ts#attentionDetail @f25668a4, packages/sushii-worker/src/features/guild-settings/application/SettingsStatus.ts#AttentionProblem @6e5b5880, packages/sushii-worker/src/features/guild-settings/application/SettingsStatus.ts#computeSettingsStatus @82b2f908 */}
 
@@ -68,11 +69,11 @@ done through Discord itself.
 
 From `/settings` you can also set up:
 
-{/* source: packages/sushii-worker/src/features/guild-settings/presentation/modals/dmModals.ts#buildTimeoutModal @f686289e, packages/sushii-worker/src/features/guild-settings/presentation/modals/logModals.ts#LOGS @71415a8e, packages/sushii-worker/src/features/guild-settings/presentation/modals/dmModals.ts#buildWarnModal @5ed3183c, packages/sushii-worker/src/features/guild-settings/presentation/views/panel/WelcomePanel.ts#addWelcomePanel @416fc764, packages/sushii-worker/src/features/guild-settings/presentation/modals/dmModals.ts#buildBanModal @c5e5f8b1, packages/sushii-worker/src/features/guild-settings/presentation/modals/dmModals.ts#buildKickModal @22343e37, packages/sushii-worker/src/features/guild-settings/presentation/modals/dmModals.ts#EXTRA_TEXT_DESCRIPTION @53ee7147, packages/sushii-worker/src/features/guild-settings/presentation/views/panel/ModerationPanel.ts#"Lookup sharing" @25dae587, packages/sushii-worker/src/features/guild-settings/presentation/views/panel/AutomodPanel.ts#features @7a908d90 */}
+{/* source: packages/sushii-worker/src/features/guild-settings/presentation/modals/dmModals.ts#buildTimeoutModal @f686289e, packages/sushii-worker/src/features/guild-settings/presentation/modals/logModals.ts#LOGS @71415a8e, packages/sushii-worker/src/features/guild-settings/presentation/modals/dmModals.ts#buildWarnModal @5ed3183c, packages/sushii-worker/src/features/guild-settings/presentation/views/panel/WelcomePanel.ts#addWelcomePanel @416fc764, packages/sushii-worker/src/features/guild-settings/presentation/modals/dmModals.ts#buildBanModal @c5e5f8b1, packages/sushii-worker/src/features/guild-settings/presentation/modals/dmModals.ts#buildKickModal @22343e37, packages/sushii-worker/src/features/guild-settings/presentation/modals/dmModals.ts#EXTRA_TEXT_DESCRIPTION @53ee7147, packages/sushii-worker/src/features/guild-settings/presentation/views/panel/ModerationPanel.ts#"Lookup sharing" @25dae587, packages/sushii-worker/src/features/guild-settings/presentation/views/panel/AutomodPanel.ts#features @b64c3d51 */}
 
 - **Logging** — message edits and deletes, member joins and leaves, and removed reactions, each in its own channel, plus a sushii notifications channel where sushii tells you what to fix in your server and posts sushii updates about new features
 - **Moderation** — whether sushii DMs members when they're timed out, kicked, or banned, extra text for those DMs and for warnings, and whether other servers can see your server name and ban reasons in `/lookup`
-- **AutoMod** — scam images, cross-channel spam and, where available, member screening and IP grabber links
+- **AutoMod** — scam images, cross-channel spam and, where available, member screening and IP grabber links. To edit screening rules, choose **Member screening** and select a rule. Set a review channel first if screening is off.
 - **Welcome** — custom join and leave messages sent to a channel
 
 {/* source: packages/sushii-worker/src/features/guild-settings/presentation/views/panel/OverviewPanel.ts#"More setup:" @310d3bcd */}
@@ -130,7 +131,7 @@ emoji, and cap how many roles a member can pick at once. When you're done, use
 
 ## Sending feedback
 
-{/* source: packages/sushii-worker/src/features/guild-settings/presentation/commands/SettingsCommand.ts#SettingsCommand.renderPanel @173a9be8, packages/sushii-worker/src/features/permission-audit/presentation/views/PermissionAuditMessageBuilder.ts#addFooter @21ef9b3f, packages/sushii-worker/src/features/feedback/presentation/views/FeedbackButton.ts#buildFeedbackPanelButton @a3d846ad, packages/sushii-worker/src/features/feedback/presentation/views/FeedbackButton.ts#buildErrorFeedbackButton @b0c5f6d6, packages/sushii-worker/src/interactions/responses/error.ts#buildInternalErrorContainer @28aea053, packages/sushii-worker/src/features/feedback/presentation/views/FeedbackModal.ts#buildPanelModal @78020364, packages/sushii-worker/src/features/feedback/presentation/views/FeedbackModal.ts#buildErrorModal @7c2607ca, packages/sushii-worker/src/features/feedback/application/FeedbackService.ts#FEEDBACK_RATE_LIMIT @988de1a2, packages/sushii-worker/src/features/feedback/application/FeedbackService.ts#FEEDBACK_RATE_LIMIT_WINDOW_SECONDS @d8acf5e1 */}
+{/* source: packages/sushii-worker/src/features/guild-settings/presentation/commands/SettingsCommand.ts#SettingsCommand.renderPanel @d6850246, packages/sushii-worker/src/features/permission-audit/presentation/views/PermissionAuditMessageBuilder.ts#addFooter @21ef9b3f, packages/sushii-worker/src/features/feedback/presentation/views/FeedbackButton.ts#buildFeedbackPanelButton @a3d846ad, packages/sushii-worker/src/features/feedback/presentation/views/FeedbackButton.ts#buildErrorFeedbackButton @b0c5f6d6, packages/sushii-worker/src/interactions/responses/error.ts#buildInternalErrorContainer @28aea053, packages/sushii-worker/src/features/feedback/presentation/views/FeedbackModal.ts#buildPanelModal @78020364, packages/sushii-worker/src/features/feedback/presentation/views/FeedbackModal.ts#buildErrorModal @7c2607ca, packages/sushii-worker/src/features/feedback/application/FeedbackService.ts#FEEDBACK_RATE_LIMIT @988de1a2, packages/sushii-worker/src/features/feedback/application/FeedbackService.ts#FEEDBACK_RATE_LIMIT_WINDOW_SECONDS @d8acf5e1 */}
 
 Use **Feedback** in `/settings` or `/permission-audit`. In **AutoMod**, open a
 feature first. Errors titled **Something went wrong** have a **Send feedback**
