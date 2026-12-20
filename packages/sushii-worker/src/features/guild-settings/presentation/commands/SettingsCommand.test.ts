@@ -534,6 +534,7 @@ describe("SettingsCommand", () => {
     });
     const returned = await visit(RULES_PREFIX + "close");
     expect(returned).toContain("Choose a rule");
+    expect(returned).toContain(settingsIds.tab("logging"));
     expect(returned).toContain("← AutoMod");
     expect(returned).toContain(settingsIds.edit("screening"));
     expect(await visit(settingsIds.automod)).toContain(
@@ -543,10 +544,14 @@ describe("SettingsCommand", () => {
     expect(panel.reply).toHaveBeenCalledTimes(1);
     await visit(settingsIds.tab("automod"));
     await visit(settingsIds.feature("screening"));
-    expect(await visit(RULES_PREFIX + "rule", "scam")).toContain(
-      settingsIds.tab("logging"),
-    );
+    const editor = await visit(RULES_PREFIX + "rule", "scam");
+    expect(editor).not.toContain("settings:tab:");
+    expect(editor).toContain("AutoMod › Member screening");
+    expect(editor).toContain("← All rules");
     await visit(RULES_PREFIX + "enable:delete");
+    expect(await visit(RULES_PREFIX + "close")).toContain("Discard changes");
+    expect(await visit(RULES_PREFIX + "back")).toContain("Unsaved changes");
+    // A stale tab click from another client must also protect the draft.
     expect(await visit(settingsIds.tab("logging"))).toContain(
       "Discard changes",
     );

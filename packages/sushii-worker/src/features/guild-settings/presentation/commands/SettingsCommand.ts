@@ -66,7 +66,6 @@ import { checkChannelHealth } from "../utils/ChannelHealth";
 import {
   PANEL_EMOJI_NAMES,
   buildSettingsPanel,
-  tabRow,
 } from "../views/panel/SettingsPanel";
 import { statusIcon } from "../views/panel/panelParts";
 
@@ -272,7 +271,6 @@ export default class SettingsCommand extends SlashCommandHandler {
       build,
       ctx,
       icons: { on: statusIcon(emojis, "on"), off: statusIcon(emojis, "off") },
-      navigation: () => tabRow(tab, emojis, expired, true),
     };
   }
 
@@ -280,7 +278,7 @@ export default class SettingsCommand extends SlashCommandHandler {
     session: PanelSession,
     expired: boolean,
   ): Promise<PanelPayload> {
-    const { build, ctx, navigation, icons } = await this.renderPanel(
+    const { build, ctx, icons } = await this.renderPanel(
       session.interaction,
       session.tab,
       expired,
@@ -311,7 +309,6 @@ export default class SettingsCommand extends SlashCommandHandler {
           },
           resetIdle: () => session.collector.resetTimer(),
           home: () => build().components[0],
-          navigation,
           icons,
           back: async (reply, notice) => {
             if (reply.isModalSubmit() && !reply.isFromMessage()) {

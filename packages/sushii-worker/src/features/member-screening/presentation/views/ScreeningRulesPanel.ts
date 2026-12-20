@@ -107,17 +107,20 @@ function overview(
     return { label: title(r), value: r.id, description: summary(t) };
   });
   const status = auto.length
-    ? `**${auto.length} automatic ${auto.length === 1 ? "rule" : "rules"}** · Bans stay manual`
+    ? `**${auto.length} automatic ${auto.length === 1 ? "rule" : "rules"}**`
     : reviews
       ? "**Review only**"
       : "**All rules off**";
+  const details = [status, ...auto.slice(0, 2)];
+  if (auto.length > 2) {
+    details.push(`-# + ${auto.length - 2} more in the rule menu`);
+  }
+  details.push(
+    `-# First ${settings.maxMessages} messages within ${settings.windowHours}h of joining`,
+  );
   panel
     .addSeparatorComponents(divider())
-    .addTextDisplayComponents(
-      text(
-        `${status}\n-# First ${settings.maxMessages} messages within ${settings.windowHours}h of joining`,
-      ),
-    );
+    .addTextDisplayComponents(text(details.join("\n")));
   if (options.length) {
     panel.addActionRowComponents(
       menu(
@@ -135,15 +138,6 @@ function overview(
   panel.addActionRowComponents(row(...buttons));
   if (test) {
     testView(panel, settings, test);
-  } else if (auto.length) {
-    panel.addTextDisplayComponents(
-      text(
-        auto.slice(0, 2).join("\n") +
-          (auto.length > 2
-            ? `\n-# + ${auto.length - 2} more in the rule picker`
-            : ""),
-      ),
-    );
   }
 }
 
@@ -160,9 +154,7 @@ function actionSwitch(key: RuleAction, enabled: boolean, icons: StatusIcons) {
   }[key];
   return new SectionBuilder()
     .addTextDisplayComponents(
-      text(
-        `**${name}**\n${enabled ? icons.on : icons.off} ${enabled ? "On" : "Off"}`,
-      ),
+      text(`${enabled ? icons.on : icons.off} **${name}**`),
     )
     .setButtonAccessory(
       button(
@@ -223,10 +215,10 @@ export function matchExamples(
   const { id } = editor.policy;
   const rule = rulesFor(settings).find((r) => r.id === id);
   const panel = new ContainerBuilder()
-    .setAccentColor(0x5865f2)
+    .setAccentColor(Color.Info)
     .addTextDisplayComponents(
       text(
-        `## ${rule ? title(rule) : "Rule"} · Last 7 days\n${dirty(editor) ? "Draft" : "Saved rule"} · No action taken\n-# Up to 5 recent matches for this rule`,
+        `## ${rule ? title(rule) : "Rule"} · Last 7 days\n${dirty(editor) ? "Draft" : "Saved rule"} · No action taken\n${historyLine(editor)}\n-# Up to 5 recent matches`,
       ),
     );
   if (!examples.length) {
@@ -340,6 +332,7 @@ function editorView(
       );
     return;
   }
+  const changed = dirty(editor);
   const description = policy.prompt
     ? quote(policy.prompt)
     : r.instructions.replace("`new_message.text`", "the message");
@@ -353,37 +346,53 @@ function editorView(
     )
     .addTextDisplayComponents(
       text(
-        `**${dirty(editor) ? "Unsaved changes · Expires after 5 min idle" : policy.prompt ? "Saved rule" : "Built-in rule"}**\n${description}`,
+        changed
+          ? `**Unsaved changes** · 5 min idle limit\n${description}`
+          : description,
       ),
     )
     .addSeparatorComponents(divider());
   for (const k of actionKeys) {
     panel.addSectionComponents(actionSwitch(k, t[k] !== null, icons));
   }
-  if (automated(t)) {
+  if (automated(t) && t.review === null) {
     panel.addTextDisplayComponents(
-      text("-# Automatic actions always go to review."),
+      text("-# Automatic actions still go to review."),
     );
   }
   if (test) {
     testView(panel, settings, test, editor);
   } else {
-    panel.addSeparatorComponents(divider());
-    if (editor.history.review > 0) {
-      panel.addSectionComponents(
-        new SectionBuilder()
-          .addTextDisplayComponents(text("**Last 7 days**"))
-          .setButtonAccessory(button("matches", "View matches")),
+    const { checked, review } = editor.history;
+    const active = actionKeys.some((k) => t[k] !== null);
+    if (active && checked && (!original || original.prompt === policy.prompt)) {
+      panel.addSeparatorComponents(divider());
+      const preview = text(
+        `**7-day preview**\n${review} of ${checked} would match`,
       );
-    } else if (editor.history.checked) {
-      panel.addTextDisplayComponents(text("**Last 7 days**"));
+      if (review) {
+        panel.addSectionComponents(
+          new SectionBuilder()
+            .addTextDisplayComponents(preview)
+            .setButtonAccessory(button("matches", "View matches")),
+        );
+      } else {
+        panel.addTextDisplayComponents(preview);
+      }
+    } else if (!active) {
+      panel.addTextDisplayComponents(text("This rule is off."));
+    } else if (original) {
+      panel.addTextDisplayComponents(
+        text(
+          original.prompt !== policy.prompt
+            ? "Wording changed. Test a message to preview it."
+            : "No scores in the last 7 days.",
+        ),
+      );
     }
-    panel.addTextDisplayComponents(text(historyLine(editor)));
   }
-  const changed = dirty(editor);
-  const actions = [
-    button("test", test ? "Test again" : "Test message", ButtonStyle.Secondary),
-  ];
+  panel.addSeparatorComponents(divider());
+  const actions = [button("test", test ? "Test again" : "Test message")];
   const nav: ButtonBuilder[] = [];
   if (changed) {
     actions.push(
@@ -398,7 +407,7 @@ function editorView(
     nav.push(button("wording", "Edit wording"));
   }
   if (original?.prompt && !changed) {
-    actions.push(button("remove", "Remove rule", ButtonStyle.Danger));
+    nav.push(button("remove", "Remove rule"));
   }
   panel.addActionRowComponents(row(...actions));
   if (nav.length) {
@@ -476,7 +485,6 @@ export function rulesPanel(
   settings: ActiveScreeningSettings,
   state: RulePanelState = {},
   home: () => ContainerBuilder = () => new ContainerBuilder(),
-  navigation?: () => ActionRowBuilder<ButtonBuilder>,
   icons: StatusIcons = { on: "✅", off: "➖" },
 ) {
   const { editor, note, test, confirm, correction } = state;
@@ -485,11 +493,6 @@ export function rulesPanel(
     !nested && !editor
       ? home()
       : new ContainerBuilder().setAccentColor(Color.Info);
-  if (editor && !nested && navigation) {
-    panel
-      .addActionRowComponents(navigation())
-      .addSeparatorComponents(divider());
-  }
   if (nested) {
     const rule = editor
       ? rulesFor(settings).find((r) => r.id === editor.policy.id)
@@ -580,15 +583,13 @@ export function ruleModal(
 ) {
   const p = previous ?? editor?.policy;
   return modal(editor ? "Edit wording" : "New custom rule").addLabelComponents(
-    field("name", "Rule name", 24, p?.name, "Letters, numbers and spaces"),
+    field("name", "Rule name", 24, p?.name, "e.g. Promotions"),
     field(
       "prompt",
       "What should match?",
       400,
       p?.prompt,
-      "Flag sexist insults comparing women to horses. Allow riding discussions and reports of abuse.",
-    ).setDescription(
-      "Describe what to flag and allow. Everyone in this channel can see the draft.",
-    ),
+      "Flag unsolicited ads. Allow recommendations when someone asks.",
+    ).setDescription("Everyone in this channel can see your draft."),
   );
 }

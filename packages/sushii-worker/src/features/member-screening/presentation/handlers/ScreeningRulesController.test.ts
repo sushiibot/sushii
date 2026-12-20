@@ -16,7 +16,12 @@ import {
   type ScreeningPolicy,
   defaultScreeningSettings,
 } from "../../domain/types";
-import { ruleModal, rulesPanel, testModal } from "../views/ScreeningRulesPanel";
+import {
+  matchExamples,
+  ruleModal,
+  rulesPanel,
+  testModal,
+} from "../views/ScreeningRulesPanel";
 import {
   RULES_PREFIX,
   ScreeningRulesController,
@@ -273,23 +278,23 @@ test("panel previews, tests and saves a custom rule only on confirmation", async
   await click(button("back", null));
   expect(edits.at(-1)).toContain("Fix rule");
   await click(button("retry", fields()));
-  expect(edits.at(-1)).toContain("Delete message**\\n➖ Off");
+  expect(edits.at(-1)).toContain("➖ **Delete message**");
   await select("delete", "90");
-  expect(edits.at(-1)).toContain("Delete message**\\n➖ Off");
+  expect(edits.at(-1)).toContain("➖ **Delete message**");
   await click(button("enable:delete", null));
   await click(button("enable:timeout", null));
   expect(edits.at(-1)).toContain("Unsaved changes");
   await click(button("close", null));
   expect(edits.at(-1)).toContain("Discard changes?");
   await click(button("back", null));
-  expect(edits.at(-1)).toContain("Delete message**\\n✅ On");
+  expect(edits.at(-1)).toContain("✅ **Delete message**");
   expect(classifyText).not.toHaveBeenCalled();
   expect(reserveTest).not.toHaveBeenCalled();
   await click(button("test", { getTextInputValue: () => "A sample message" }));
   expect(edits.at(-1)).toContain("Would delete and time out");
   expect(edits.at(-1)).not.toContain("A sample message");
   expect(edits.at(-1)).toContain("Draft test · No action taken");
-  expect(edits.at(-1)).toContain("Delete message**\\n✅ On");
+  expect(edits.at(-1)).toContain("✅ **Delete message**");
   expect(edits.at(-1)).toContain("← All rules");
   await click(button("disable:timeout", null));
   expect(edits.at(-1)).toContain("Would delete the message");
@@ -400,6 +405,12 @@ test("near misses show the score only and stale scores never trigger disabled ru
     JSON.stringify(rulesPanel({ ...settings, policies: [off] }, { test })),
   ).toContain("Off");
 });
+test("new rules use a neutral example and disclose draft visibility", () => {
+  const form = JSON.stringify(ruleModal().toJSON());
+  expect(form).toContain("Promotions");
+  expect(form).toContain("Flag unsolicited ads.");
+  expect(form).toContain("Everyone in this channel");
+});
 test("invalid input can be corrected without retyping the prompt", () => {
   const modal = ruleModal(undefined, {
     name: "Example",
@@ -451,19 +462,16 @@ test("rule edits keep the same accent and show each action state beside its name
   );
   const editor = { original, policy, history };
   const render = (current: typeof editor) =>
-    rulesPanel(
-      withRule(settings, current),
-      { editor: current },
-      undefined,
-      undefined,
-      { on: "✅", off: "➖" },
-    ).components[0].toJSON();
+    rulesPanel(withRule(settings, current), { editor: current }, undefined, {
+      on: "✅",
+      off: "➖",
+    }).components[0].toJSON();
   const saved = render({ ...editor, policy: original });
   const draft = render(editor);
   expect(draft.accent_color).toBe(saved.accent_color);
-  expect(JSON.stringify(saved)).toContain("**Delete message**\\n➖ Off");
-  expect(JSON.stringify(draft)).toContain("**Delete message**\\n✅ On");
-  expect(JSON.stringify(draft)).toContain("**Timeout (10 min)**\\n➖ Off");
+  expect(JSON.stringify(saved)).toContain("➖ **Delete message**");
+  expect(JSON.stringify(draft)).toContain("✅ **Delete message**");
+  expect(JSON.stringify(draft)).toContain("➖ **Timeout (10 min)**");
   expect(JSON.stringify(draft)).toContain("AutoMod › Member screening");
 });
 
@@ -492,9 +500,17 @@ test("seven-day projection explains the sample and separates overlapping actions
     policy,
     history: { checked: 124, review: 8, delete: 4, timeout: 2 },
   };
-  for (const confirm of [undefined, "automation"] as const) {
-    const text = rulesPanel(withRule(settings, editor), { editor, confirm })
-      .components[0].toJSON()
+  const current = withRule(settings, editor);
+  const summary = JSON.stringify(rulesPanel(current, { editor }));
+  expect(summary).toContain("8 of 124 would match");
+  expect(summary).toContain("View matches");
+  expect(summary).not.toContain("previously scored messages");
+  for (const view of [
+    rulesPanel(current, { editor, confirm: "automation" }),
+    matchExamples(current, editor, []),
+  ]) {
+    const text = view.components[0]
+      .toJSON()
       .components.flatMap((c) => ("content" in c ? [c.content] : []))
       .join("\n");
     expect(text).toContain("124 previously scored messages");
