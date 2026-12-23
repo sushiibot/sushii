@@ -15,6 +15,7 @@ enum Paths {
   GiveawayEnterButton = "giveaway/enter",
   AutomodAlertAction = "/automod/alert/action/:actionType/:userId",
   ScreeningIgnore = "/screening/ignore/:verdictId",
+  ScreeningIgnoreAs = "/screening/ignore/:verdictId/:reason",
   ScreeningAction = "/screening/action/:actionType/:verdictId",
 }
 
@@ -86,12 +87,17 @@ type PathParams<T extends Paths> = T extends Paths.RoleMenuButton
                       ? {
                           verdictId: string;
                         }
-                      : T extends Paths.ScreeningAction
+                      : T extends Paths.ScreeningIgnoreAs
                         ? {
-                            actionType: ScreeningActionType;
                             verdictId: string;
+                            reason: string;
                           }
-                        : never;
+                        : T extends Paths.ScreeningAction
+                          ? {
+                              actionType: ScreeningActionType;
+                              verdictId: string;
+                            }
+                          : never;
 
 /**
  * Returns a function that returns null if the match fails or the params.
@@ -143,6 +149,7 @@ const customIds = {
   giveawayEnterButton: createCustomID(Paths.GiveawayEnterButton),
   automodAlertAction: createCustomID(Paths.AutomodAlertAction),
   screeningIgnore: createCustomID(Paths.ScreeningIgnore),
+  screeningIgnoreAs: createCustomID(Paths.ScreeningIgnoreAs),
   screeningAction: createCustomID(Paths.ScreeningAction),
 };
 

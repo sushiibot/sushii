@@ -12,21 +12,16 @@ import {
   SeparatorBuilder,
   SeparatorSpacingSize,
   TextDisplayBuilder,
-  TimestampStyles,
-  time,
-  userMention,
 } from "discord.js";
 
 import type { BotEmojiNameType, EmojiMap } from "@/features/bot-emojis/domain";
-import {
-  TEXT_DISPLAY_MAX_LENGTH,
-  quoteLines,
-} from "@/features/moderation/shared/presentation/reasonFields";
+import { quoteLines } from "@/features/moderation/shared/presentation/reasonFields";
+import { MESSAGE_TEXT_MAX_LENGTH } from "@/features/moderation/shared/presentation/views/ModLogMessageView";
+import { buildOverflowMenu } from "@/shared/presentation/overflowMenu";
 import Color from "@/utils/colors";
 import { truncateText } from "@/utils/truncateText";
 
 import type { ReasonTemplatePage } from "../../application/ReasonTemplateService";
-import { previewText } from "../../domain/ReasonExpander";
 import type { ReasonTemplate } from "../../domain/ReasonTemplate";
 import {
   PAGE_INFO_ID,
@@ -37,15 +32,14 @@ import {
 
 export const REASON_TEMPLATES_PANEL_EMOJIS = [
   "reason",
-  "message_edit",
-  "trash",
 ] as const satisfies readonly BotEmojiNameType[];
 
 export type PanelEmojis = EmojiMap<typeof REASON_TEMPLATES_PANEL_EMOJIS>;
 
 export type PanelMessage = InteractionReplyOptions & InteractionUpdateOptions;
 
-const ROW_PREVIEW_LENGTH = 140;
+/** Covers the newline and `-# ` markup around each row's text. */
+const ROW_TEXT_MARGIN = 4;
 const DELETE_PREVIEW_LENGTH = 200;
 
 function panelMessage(container: ContainerBuilder): PanelMessage {
@@ -70,13 +64,33 @@ function divider(): SeparatorBuilder {
     .setSpacing(SeparatorSpacingSize.Small);
 }
 
-// A bot emoji that hasn't synced yet comes back as "", which setEmoji rejects.
-function withButtonEmoji(button: ButtonBuilder, emoji: string): ButtonBuilder {
-  return emoji ? button.setEmoji(emoji) : button;
-}
-
 export function shortcutCode(shortcut: string): string {
   return `\`!${shortcut}\``;
+}
+
+function rowHead(template: ReasonTemplate): string {
+  return template.shortcut
+    ? `**${shortcutCode(template.shortcut)}** · ${usedTimes(template.useCount)}`
+    : `-# no shortcut · ${usedTimes(template.useCount)}`;
+}
+
+/** Shares `budget` characters so short texts stay whole and only the longest are cut. */
+function fitContents(contents: readonly string[], budget: number): string[] {
+  let remaining = budget;
+  let limit = Number.POSITIVE_INFINITY;
+  const shortestFirst = contents
+    .map((content) => content.length)
+    .sort((a, b) => a - b);
+  for (const [index, length] of shortestFirst.entries()) {
+    const share = Math.floor(remaining / (shortestFirst.length - index));
+    if (length > share) {
+      limit = share;
+      break;
+    }
+    remaining -= length;
+  }
+
+  return contents.map((content) => truncateText(content, limit));
 }
 
 export function buildListMessage(
@@ -85,6 +99,7 @@ export function buildListMessage(
   notice: string | null = null,
 ): PanelMessage {
   const container = new ContainerBuilder().setAccentColor(Color.Info);
+  const title = `## ${emojis.reason} Reason templates\n-# ${plural(list.total, "template")} · shared with all mods · start any reason with \`!shortcut\``;
 
   if (notice) {
     container.addTextDisplayComponents(
@@ -93,11 +108,7 @@ export function buildListMessage(
   }
 
   container
-    .addTextDisplayComponents(
-      new TextDisplayBuilder().setContent(
-        `## ${emojis.reason} Reason templates\n-# ${plural(list.total, "template")} · shared with all mods · start any reason with \`!shortcut\``,
-      ),
-    )
+    .addTextDisplayComponents(new TextDisplayBuilder().setContent(title))
     .addSeparatorComponents(divider());
 
   if (list.items.length === 0) {
@@ -108,28 +119,50 @@ export function buildListMessage(
     );
   }
 
-  for (const template of list.items) {
-    const head = template.shortcut
-      ? `**${shortcutCode(template.shortcut)}** · ${usedTimes(template.useCount)}`
-      : `-# no shortcut · ${usedTimes(template.useCount)}`;
+  const fixedText = [notice ?? "", title, ...list.items.map(rowHead)].reduce(
+    (total, text) => total + text.length + ROW_TEXT_MARGIN,
+    0,
+  );
+  const contents = fitContents(
+    list.items.map((template) => template.content),
+    MESSAGE_TEXT_MAX_LENGTH - fixedText,
+  );
 
+  list.items.forEach((template, index) => {
     container.addSectionComponents(
       new SectionBuilder()
         .addTextDisplayComponents(
           new TextDisplayBuilder().setContent(
-            `${head}\n${previewText(template.content, ROW_PREVIEW_LENGTH)}`,
+            `${rowHead(template)}\n${contents[index]}`,
           ),
         )
-        .setButtonAccessory(
-          new ButtonBuilder()
-            .setCustomId(
-              buildTemplateActionId("manage", template.id, list.page),
-            )
-            .setLabel("Manage")
-            .setStyle(ButtonStyle.Secondary),
+        .setOverflowMenuAccessory(
+          buildOverflowMenu([
+            {
+              items: [
+                {
+                  label: "Edit",
+                  customId: buildTemplateActionId(
+                    "edit",
+                    template.id,
+                    list.page,
+                  ),
+                },
+                {
+                  label: "Delete",
+                  customId: buildTemplateActionId(
+                    "delete",
+                    template.id,
+                    list.page,
+                  ),
+                  danger: true,
+                },
+              ],
+            },
+          ]),
         ),
     );
-  }
+  });
 
   container.addSeparatorComponents(divider());
 
@@ -167,63 +200,6 @@ export function buildListMessage(
   return panelMessage(container);
 }
 
-export function buildDetailMessage(
-  template: ReasonTemplate,
-  page: number,
-  emojis: PanelEmojis,
-): PanelMessage {
-  const shortcutLine = template.shortcut
-    ? shortcutCode(template.shortcut)
-    : "none. Add one with Edit to type it in reasons.";
-
-  const meta = [
-    `Added by ${userMention(template.createdBy)} ${time(template.createdAt, TimestampStyles.RelativeTime)}`,
-    usedTimes(template.useCount),
-  ];
-  if (template.lastUsedAt) {
-    meta.push(
-      `last used ${time(template.lastUsedAt, TimestampStyles.RelativeTime)}`,
-    );
-  }
-
-  const container = new ContainerBuilder()
-    .setAccentColor(Color.Info)
-    .addTextDisplayComponents(
-      new TextDisplayBuilder().setContent(
-        `## Template\n**Shortcut:** ${shortcutLine}`,
-      ),
-      new TextDisplayBuilder().setContent(
-        truncateText(`>>> ${template.content}`, TEXT_DISPLAY_MAX_LENGTH),
-      ),
-      new TextDisplayBuilder().setContent(`-# ${meta.join(" · ")}`),
-    )
-    .addSeparatorComponents(divider())
-    .addActionRowComponents(
-      new ActionRowBuilder<ButtonBuilder>().addComponents(
-        withButtonEmoji(
-          new ButtonBuilder()
-            .setCustomId(buildTemplateActionId("edit", template.id, page))
-            .setLabel("Edit")
-            .setStyle(ButtonStyle.Secondary),
-          emojis.message_edit,
-        ),
-        withButtonEmoji(
-          new ButtonBuilder()
-            .setCustomId(buildTemplateActionId("delete", template.id, page))
-            .setLabel("Delete")
-            .setStyle(ButtonStyle.Danger),
-          emojis.trash,
-        ),
-        new ButtonBuilder()
-          .setCustomId(buildPageId(page))
-          .setLabel("Back")
-          .setStyle(ButtonStyle.Secondary),
-      ),
-    );
-
-  return panelMessage(container);
-}
-
 export function buildDeleteConfirmMessage(
   template: ReasonTemplate,
   page: number,
@@ -251,7 +227,7 @@ export function buildDeleteConfirmMessage(
           .setLabel("Delete")
           .setStyle(ButtonStyle.Danger),
         new ButtonBuilder()
-          .setCustomId(buildTemplateActionId("manage", template.id, page))
+          .setCustomId(buildPageId(page))
           .setLabel("Cancel")
           .setStyle(ButtonStyle.Secondary),
       ),
@@ -270,6 +246,12 @@ export function addedNotice(template: ReasonTemplate): string {
   return template.shortcut
     ? `Added ${shortcutCode(template.shortcut)}`
     : "Added a template";
+}
+
+export function savedNotice(template: ReasonTemplate): string {
+  return template.shortcut
+    ? `Saved ${shortcutCode(template.shortcut)}`
+    : "Saved the template";
 }
 
 export const MISSING_TEMPLATE_NOTICE = "That template was already deleted.";

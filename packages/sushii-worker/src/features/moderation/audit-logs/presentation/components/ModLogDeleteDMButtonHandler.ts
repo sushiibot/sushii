@@ -1,4 +1,3 @@
-import type { ButtonInteraction } from "discord.js";
 import { MessageFlags } from "discord.js";
 import type { Logger } from "pino";
 
@@ -18,15 +17,18 @@ import {
   matchModLogDmButtonId,
   parseModLogDmButtonId,
 } from "@/features/moderation/shared/presentation/views/modLogCustomIds";
-import { ButtonHandler } from "@/shared/presentation/handlers";
+import {
+  ButtonHandler,
+  type ButtonOrMenuItemInteraction,
+} from "@/shared/presentation/handlers";
 import {
   ANY_MOD_PERMISSION,
   requireMemberPermission,
 } from "@/shared/presentation/requireMemberPermission";
 
 /**
- * Delete DM on a mod log entry. The first click swaps the entry's buttons for
- * an in-place Delete DM / Cancel confirmation. Also handles the legacy Delete
+ * Delete DM on a mod log entry. The first click shows an in-place
+ * Delete DM / Cancel confirmation. Also handles the legacy Delete
  * reason DM button on old embed entries.
  */
 export class ModLogDeleteDMButtonHandler extends ButtonHandler {
@@ -51,7 +53,9 @@ export class ModLogDeleteDMButtonHandler extends ButtonHandler {
     super();
   }
 
-  async handleInteraction(interaction: ButtonInteraction): Promise<void> {
+  async handleInteraction(
+    interaction: ButtonOrMenuItemInteraction,
+  ): Promise<void> {
     if (!interaction.inCachedGuild()) {
       throw new Error("Not a guild interaction");
     }
@@ -115,7 +119,7 @@ export class ModLogDeleteDMButtonHandler extends ButtonHandler {
   }
 
   private async confirmDelete(
-    interaction: ButtonInteraction<"cached">,
+    interaction: ButtonOrMenuItemInteraction<"cached">,
     caseId: string,
   ): Promise<void> {
     const [outcome] = await this.caseDmDeletionService.deleteDms(
@@ -161,7 +165,7 @@ export class ModLogDeleteDMButtonHandler extends ButtonHandler {
   }
 
   private async updateEntry(
-    interaction: ButtonInteraction<"cached">,
+    interaction: ButtonOrMenuItemInteraction<"cached">,
     moderationCase: ModerationCase,
     options: ModLogRenderOptions,
     failureNote: string,
@@ -184,7 +188,7 @@ export class ModLogDeleteDMButtonHandler extends ButtonHandler {
    * router would edit '@original', which is the mod log entry itself.
    */
   private async notePrivately(
-    interaction: ButtonInteraction<"cached">,
+    interaction: ButtonOrMenuItemInteraction<"cached">,
     content: string,
   ): Promise<void> {
     try {
@@ -198,7 +202,7 @@ export class ModLogDeleteDMButtonHandler extends ButtonHandler {
   }
 
   private async replyCaseNotFound(
-    interaction: ButtonInteraction<"cached">,
+    interaction: ButtonOrMenuItemInteraction<"cached">,
     caseId: string,
   ): Promise<void> {
     await interaction.reply({

@@ -1,5 +1,7 @@
 import AutocompleteHandler from "./AutocompleteHandler";
-import ButtonHandler from "./ButtonHandler";
+import ButtonHandler, {
+  type ButtonOrMenuItemInteraction,
+} from "./ButtonHandler";
 import ContextMenuHandler from "./ContextMenuHandler";
 import InteractionHandler from "./InteractionHandler";
 import MessageComponentHandler from "./MessageComponentHandler";
@@ -16,4 +18,5 @@ export {
   ContextMenuHandler,
   SelectMenuHandler,
   ButtonHandler,
+  type ButtonOrMenuItemInteraction,
 };

@@ -1,5 +1,4 @@
 import type {
-  ButtonInteraction,
   ChatInputCommandInteraction,
   ModalBuilder,
   ModalSubmitInteraction,
@@ -7,6 +6,7 @@ import type {
 import { DiscordjsError, DiscordjsErrorCodes } from "discord.js";
 
 import type { BotEmojiNameType, EmojiMap } from "@/features/bot-emojis/domain";
+import type { ButtonOrMenuItemInteraction } from "@/shared/presentation/handlers";
 import { ANY_MOD_PERMISSION } from "@/shared/presentation/requireMemberPermission";
 
 import { TEMPLATE_SAVED_EMOJIS } from "./templateSavedMessage";
@@ -25,7 +25,7 @@ export type ReasonTemplatesEmojis = EmojiMap<typeof REASON_TEMPLATES_EMOJIS>;
 const MODAL_TIME_MS = 10 * 60 * 1000;
 
 export type ModalOpener =
-  | ButtonInteraction<"cached">
+  | ButtonOrMenuItemInteraction<"cached">
   | ChatInputCommandInteraction<"cached">;
 
 /** Shows the form and waits for its submit; null when it timed out or was dismissed. */

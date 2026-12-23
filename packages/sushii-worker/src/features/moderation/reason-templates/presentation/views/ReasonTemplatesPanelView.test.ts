@@ -3,24 +3,33 @@ import type {
   APIActionRowComponent,
   APIButtonComponentWithCustomId,
   APIContainerComponent,
+  APIMenuActionItemComponent,
+  APIOverflowMenuComponent,
   APISectionComponent,
   APITextDisplayComponent,
 } from "discord.js";
-import { ButtonStyle, ComponentType, MessageFlags } from "discord.js";
+import {
+  ButtonStyle,
+  ComponentType,
+  MenuActionItemStyle,
+  MessageFlags,
+} from "discord.js";
 
-import type { ReasonTemplatePage } from "../../application/ReasonTemplateService";
+import { messageTextLength } from "@/features/moderation/shared/presentation/views/ModLogMessageView";
+
+import {
+  REASON_TEMPLATE_PAGE_SIZE,
+  type ReasonTemplatePage,
+} from "../../application/ReasonTemplateService";
 import type { ReasonTemplate } from "../../domain/ReasonTemplate";
 import { parsePanelId } from "../customIds";
 import {
   buildDeleteConfirmMessage,
-  buildDetailMessage,
   buildListMessage,
 } from "./ReasonTemplatesPanelView";
 
 const emojis = {
   reason: "<:reason:1400000000000000001>",
-  message_edit: "<:message_edit:1400000000000000002>",
-  trash: "<:trash:1400000000000000003>",
 };
 
 function template(overrides: Partial<ReasonTemplate> = {}): ReasonTemplate {
@@ -82,6 +91,24 @@ function sections(root: APIContainerComponent): APISectionComponent[] {
   );
 }
 
+function menuItems(
+  section: APISectionComponent,
+): (APIMenuActionItemComponent & { custom_id: string })[] {
+  const menu = section.accessory as unknown as APIOverflowMenuComponent;
+  return menu.groups.flatMap((group) => group.components) as never;
+}
+
+function countComponents(node: unknown): number {
+  if (Array.isArray(node)) {
+    return node.reduce<number>((sum, item) => sum + countComponents(item), 0);
+  }
+  if (!node || typeof node !== "object") {
+    return 0;
+  }
+  const self = typeof (node as { type?: unknown }).type === "number" ? 1 : 0;
+  return self + countComponents(Object.values(node));
+}
+
 describe("buildListMessage", () => {
   test("empty state names Save as template and only offers Add", () => {
     const message = buildListMessage(page([], 1, 1, 0), emojis);
@@ -105,7 +132,7 @@ describe("buildListMessage", () => {
     ]);
   });
 
-  test("single page lists each template with a Manage button and no paging", () => {
+  test("single page lists each template with Edit and Delete in its menu and no paging", () => {
     const items = [
       template(),
       template({ id: "14", shortcut: null, useCount: 1 }),
@@ -120,25 +147,59 @@ describe("buildListMessage", () => {
     expect(second.components[0].content).toStartWith(
       "-# no shortcut · used 1 time\n",
     );
-    expect(first.accessory).toMatchObject({
-      label: "Manage",
-      style: ButtonStyle.Secondary,
-      custom_id: "reasonTemplates/manage/11/1",
+    const [edit, remove] = menuItems(first);
+    expect(edit).toMatchObject({
+      label: "Edit",
+      custom_id: "reasonTemplates/edit/11/1",
     });
+    expect(remove).toMatchObject({
+      label: "Delete",
+      style: MenuActionItemStyle.Danger,
+      custom_id: "reasonTemplates/delete/11/1",
+    });
+    expect(menuItems(first)).toHaveLength(2);
     expect(rows(root)).toHaveLength(1);
   });
 
-  test("long template text is shortened in the row", () => {
+  test("shows the whole text, line breaks included", () => {
+    const content = `First line.\nSecond line. ${"word ".repeat(200)}end`;
     const root = container(
-      buildListMessage(
-        page([template({ content: "word ".repeat(100) })], 1, 1, 1),
-        emojis,
-      ),
+      buildListMessage(page([template({ content })], 1, 1, 1), emojis),
     );
-    const [, preview] = sections(root)[0].components[0].content.split("\n");
 
-    expect(preview.length).toBeLessThanOrEqual(140);
-    expect(preview.endsWith("…")).toBe(true);
+    expect(sections(root)[0].components[0].content).toEndWith(content);
+  });
+
+  test("only the longest texts are cut to fit one message", () => {
+    const items = [100, 3000, 900, 3000, 3000].map((length, i) =>
+      template({ id: String(20 + i), content: "a".repeat(length) }),
+    );
+    const message = buildListMessage(
+      page(items, 2, 3, 12),
+      emojis,
+      "Deleted `!averyveryverylongshortcut`",
+    );
+    const lengths = sections(container(message)).map(
+      (s) => s.components[0].content.split("\n")[1].length,
+    );
+    const total = messageTextLength(message as never);
+
+    expect(total).toBeLessThanOrEqual(4000);
+    expect(total).toBeGreaterThan(3900);
+    expect(lengths[0]).toBe(100);
+    expect(lengths[1]).toBe(lengths[3]);
+    expect(lengths[2]).toBeGreaterThan(800);
+  });
+
+  test("a full page with paging and a notice stays within 40 components", () => {
+    const items = Array.from({ length: REASON_TEMPLATE_PAGE_SIZE }, (_, i) =>
+      template({ id: String(20 + i) }),
+    );
+    const root = container(
+      buildListMessage(page(items, 2, 3, 12), emojis, "Deleted `!spam`"),
+    );
+
+    expect(countComponents(root)).toBeLessThanOrEqual(40);
   });
 
   test("multi-page puts paging on its own row above Add template", () => {
@@ -189,8 +250,8 @@ describe("buildListMessage", () => {
     );
     const root = container(buildListMessage(page(items, 2, 3, 12), emojis));
     const ids = [
-      ...sections(root).map(
-        (s) => (s.accessory as APIButtonComponentWithCustomId).custom_id,
+      ...sections(root).flatMap((s) =>
+        menuItems(s).map((item) => item.custom_id),
       ),
       ...rows(root).flatMap((r) => r.map((b) => b.custom_id)),
     ];
@@ -204,52 +265,6 @@ describe("buildListMessage", () => {
     );
 
     expect(texts(root)[0]).toBe("-# Deleted `!spam`");
-  });
-});
-
-describe("buildDetailMessage", () => {
-  test("with a shortcut", () => {
-    const message = buildDetailMessage(template(), 2, emojis);
-    const root = container(message);
-    const [heading, body, meta] = texts(root);
-
-    expect(message.allowedMentions).toEqual({ parse: [] });
-    expect(heading).toBe("## Template\n**Shortcut:** `!spam`");
-    expect(body).toBe(`>>> ${template().content}`);
-    expect(meta).toBe(
-      "-# Added by <@238381427315195904> <t:1789646400:R> · used 14 times · last used <t:1793102280:R>",
-    );
-
-    const [buttons] = rows(root);
-    expect(buttons.map((b) => [b.label, b.style])).toEqual([
-      ["Edit", ButtonStyle.Secondary],
-      ["Delete", ButtonStyle.Danger],
-      ["Back", ButtonStyle.Secondary],
-    ]);
-    expect(buttons[0].emoji).toMatchObject({ name: "message_edit" });
-    expect(buttons[1].emoji).toMatchObject({ name: "trash" });
-    expect(buttons.map((b) => parsePanelId(b.custom_id))).toEqual([
-      { action: "edit", templateId: "11", page: 2 },
-      { action: "delete", templateId: "11", page: 2 },
-      { action: "page", page: 2 },
-    ]);
-  });
-
-  test("without a shortcut, never used", () => {
-    const root = container(
-      buildDetailMessage(
-        template({ shortcut: null, useCount: 0, lastUsedAt: null }),
-        1,
-        emojis,
-      ),
-    );
-    const [heading, , meta] = texts(root);
-
-    expect(heading).toBe(
-      "## Template\n**Shortcut:** none. Add one with Edit to type it in reasons.",
-    );
-    expect(meta).not.toContain("last used");
-    expect(meta).toContain("used 0 times");
   });
 });
 
@@ -275,7 +290,7 @@ describe("buildDeleteConfirmMessage", () => {
     ]);
     expect(buttons.map((b) => parsePanelId(b.custom_id))).toEqual([
       { action: "deleteConfirm", templateId: "11", page: 3 },
-      { action: "manage", templateId: "11", page: 3 },
+      { action: "page", page: 3 },
     ]);
   });
 

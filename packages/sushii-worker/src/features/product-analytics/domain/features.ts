@@ -55,6 +55,7 @@ export const PRODUCT_FEATURES: Readonly<Record<string, FeatureDefinition>> = {
     handlers: [
       "MemberScreeningCommand",
       "ScreeningActionButtonHandler",
+      "ScreeningIgnoreMenuHandler",
       "ScreeningIgnoreSelectHandler",
       "ScreeningRulesButtonHandler",
     ],
@@ -202,6 +203,7 @@ export const STAFF_HANDLERS: readonly string[] = [
   "ScheduleConfigDeleteButtonHandler",
   "ScheduleConfigNewButtonHandler",
   "ScreeningActionButtonHandler",
+  "ScreeningIgnoreMenuHandler",
   "ScreeningIgnoreSelectHandler",
   "ScreeningRulesButtonHandler",
   "ServerCommand",

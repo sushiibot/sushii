@@ -9,6 +9,7 @@ function interactionOf(kind: string): Interaction {
     isChatInputCommand: is("command"),
     isContextMenuCommand: is("context_menu"),
     isButton: is("button"),
+    isMenuActionItem: is("menu_item"),
     isAnySelectMenu: is("select"),
     isModalSubmit: is("modal"),
   } as unknown as Interaction;
@@ -20,6 +21,12 @@ describe("productEventNameFor", () => {
       "interaction.command",
     );
     expect(productEventNameFor(interactionOf("button"))).toBe(
+      "interaction.button",
+    );
+  });
+
+  test("counts overflow menu items as button clicks", () => {
+    expect(productEventNameFor(interactionOf("menu_item"))).toBe(
       "interaction.button",
     );
   });

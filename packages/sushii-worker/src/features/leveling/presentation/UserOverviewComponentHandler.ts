@@ -1,8 +1,11 @@
 import { MessageFlags } from "discord.js";
-import type { AnySelectMenuInteraction, ButtonInteraction } from "discord.js";
+import type { AnySelectMenuInteraction } from "discord.js";
 import { match } from "path-to-regexp";
 
-import { ButtonHandler } from "@/shared/presentation/handlers";
+import {
+  ButtonHandler,
+  type ButtonOrMenuItemInteraction,
+} from "@/shared/presentation/handlers";
 
 import {
   type UserOverviewDependencies,
@@ -23,7 +26,7 @@ export class UserOverviewComponentHandler extends ButtonHandler {
   }
 
   async handleInteraction(
-    interaction: ButtonInteraction | AnySelectMenuInteraction,
+    interaction: ButtonOrMenuItemInteraction | AnySelectMenuInteraction,
   ): Promise<void> {
     if (
       !interaction.inCachedGuild() ||

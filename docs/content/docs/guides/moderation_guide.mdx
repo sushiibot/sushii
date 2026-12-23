@@ -33,7 +33,7 @@ set, every case will be posted there automatically.
 Every action creates a **case** with a sequential number (e.g. "case #42"),
 posted to your mod log channel.
 
-{/* source: packages/sushii-worker/src/features/moderation/cases/presentation/commands/HistoryCommand.ts#HistoryCommand @b3a9ad80, packages/sushii-worker/src/features/moderation/cases/presentation/commands/ReasonCommand.ts#ReasonCommand.command @008c875b, packages/sushii-worker/src/features/moderation/shared/presentation/commands/ModerationCommandConstants.ts#COMMAND_CONFIGS.NOTE @90a29186, packages/sushii-worker/src/features/moderation/shared/domain/value-objects/ActionType.ts#actionTypeSupportsDM @03fc6736, packages/sushii-worker/src/features/moderation/cases/presentation/commands/UncaseCommand.ts#UncaseCommand.command @f461a904, packages/sushii-worker/src/features/moderation/shared/presentation/views/ModLogMessageView.ts#buildCaseActionRow @d4ae9be6, packages/sushii-worker/src/features/moderation/shared/presentation/proof/reasonBlock.ts#hasLiveDm @81d8fe11 */}
+{/* source: packages/sushii-worker/src/features/moderation/cases/presentation/commands/HistoryCommand.ts#HistoryCommand @b3a9ad80, packages/sushii-worker/src/features/moderation/cases/presentation/commands/ReasonCommand.ts#ReasonCommand.command @008c875b, packages/sushii-worker/src/features/moderation/shared/presentation/commands/ModerationCommandConstants.ts#COMMAND_CONFIGS.NOTE @90a29186, packages/sushii-worker/src/features/moderation/shared/domain/value-objects/ActionType.ts#actionTypeSupportsDM @03fc6736, packages/sushii-worker/src/features/moderation/cases/presentation/commands/UncaseCommand.ts#UncaseCommand.command @f461a904, packages/sushii-worker/src/features/moderation/shared/presentation/views/ModLogMessageView.ts#buildCaseMenu @581b27de, packages/sushii-worker/src/features/moderation/shared/presentation/proof/reasonBlock.ts#hasLiveDm @81d8fe11 */}
 
 ```
 /history user:@member
@@ -44,7 +44,7 @@ posted to your mod log channel.
 
 - `/history` — full moderation history for a member
 - `/reason` — edit a reason after the fact. Turn on `update_dm` to also update the DM the member got
-- Mod log entries have **Set reason** (no reason yet) or **Edit reason**, for any action type (**Set note** / **Edit note** on notes), plus **Delete DM** while the member's DM still exists. Delete DM asks you to confirm on the entry itself. Older entries get these buttons the first time they're edited
+- Mod log entries have a **⋯** menu with **Edit reason** (**Edit note** on notes), **Add proof**, and **Delete DM** while the member's DM still exists. An entry without a reason has a **Set reason** button instead. Delete DM asks you to confirm on the entry itself. Older entries get the menu the first time they're edited
 - `/note` — private mod note, never shown to the member or mentioned in any DM
 - `/uncase` — permanently removes a case from a member's history
 
@@ -97,14 +97,14 @@ different set of suggestions.
 
 - **Add all** on the action response adds the offered suggestions.
 - **Review…** opens a private picker where you can choose suggestions.
-- **Suggested proof** on the mod log entry opens the same picker. This also
+- **Suggested proof** in the mod log entry's **⋯** menu opens the same picker. This also
   works for actions from Discord's own menus, which have no command response.
 - The **Add proof** form has **Suggested** checkboxes when suggestions are
   available.
 
 Deleted messages and AutoMod alerts start checked; messages still in the channel don't.
 
-{/* source: packages/sushii-worker/src/features/moderation/proof-suggestions/presentation/ProofSuggestionButtonHandler.ts#ProofSuggestionButtonHandler.review @fb38e8b3, packages/sushii-worker/src/features/moderation/proof-suggestions/domain/proofContent.ts#formatProofContent @39c7c4a2, packages/sushii-worker/src/features/moderation/proof-suggestions/application/ProofSuggestionService.ts#ProofSuggestionService.linksFor @683ac9fd, packages/sushii-worker/src/features/moderation/proof-suggestions/application/ProofSuggestionService.ts#ProofSuggestionService.toPreviewRequestWithAccess @0500e1cd */}
+{/* source: packages/sushii-worker/src/features/moderation/proof-suggestions/presentation/ProofSuggestionButtonHandler.ts#ProofSuggestionButtonHandler.review @fc147bfe, packages/sushii-worker/src/features/moderation/proof-suggestions/domain/proofContent.ts#formatProofContent @39c7c4a2, packages/sushii-worker/src/features/moderation/proof-suggestions/application/ProofSuggestionService.ts#ProofSuggestionService.linksFor @683ac9fd, packages/sushii-worker/src/features/moderation/proof-suggestions/application/ProofSuggestionService.ts#ProofSuggestionService.toPreviewRequestWithAccess @0500e1cd */}
 
 Review shows previews only you can see, with times relative to the action.
 sushii doesn't save these images. Adding a suggestion saves message links,
@@ -120,14 +120,14 @@ Only the mod who added it can undo it.
 
 After a ban, deleted messages can take a few seconds to reach the message log.
 sushii waits briefly and saves the links it can find. If a message is still
-being logged, add it later from **Suggested proof** on the mod log entry.
+being logged, add it later from **Suggested proof** in the mod log entry's **⋯** menu.
 
 A skipped message gets one of these explanations:
 
 - "1 deleted message was skipped: its message log post never arrived."
 - "1 message was skipped: sushii couldn't check it."
 
-Either way, open **Suggested proof** on the mod log entry to try again.
+Either way, open **Suggested proof** in the mod log entry's **⋯** menu to try again.
 
 {/* source: packages/sushii-worker/src/features/message-log/application/MessageLogService.ts#MessageLogService.buildDeleteEmbed @13dfe5f1, packages/sushii-worker/src/features/message-log/application/MessageLogService.ts#chunkEntries @aae7e24f */}
 
@@ -142,8 +142,9 @@ app responses name the member under **App response triggered by**.
 
 Save reasons you use often as templates. Every mod in the server can use them.
 
-- `/reason-templates` lists them, most used first. Add, edit or delete them
-  there. A server can have up to 100.
+- `/reason-templates` lists them, most used first. Use **Add template** to add
+  one, or the **⋯** menu beside a template to edit or delete it. A server can
+  have up to 100.
 - The `reason` option on `/ban`, `/warn`, `/timeout` and the other action
   commands lists templates and the last few reasons used when it's empty. Once
   you type, it only searches templates.

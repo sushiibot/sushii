@@ -1,6 +1,5 @@
 import { sleep } from "bun";
 import type {
-  ButtonInteraction,
   Client,
   Message,
   ModalMessageModalSubmitInteraction,
@@ -18,6 +17,7 @@ import type { Logger } from "pino";
 
 import type { BotEmojiRepository } from "@/features/bot-emojis/domain/repositories/BotEmojiRepository";
 import type { GuildConfigRepository } from "@/shared/domain/repositories/GuildConfigRepository";
+import type { ButtonOrMenuItemInteraction } from "@/shared/presentation/handlers";
 
 import type { CaseProof, NewCaseProof } from "../domain/entities/CaseProof";
 import type { ModerationCase } from "../domain/entities/ModerationCase";
@@ -182,7 +182,7 @@ function isGoneError(err: unknown): boolean {
 }
 
 type MessageInteraction =
-  | ButtonInteraction<"cached">
+  | ButtonOrMenuItemInteraction<"cached">
   | ModalMessageModalSubmitInteraction<"cached">;
 
 /**
@@ -254,16 +254,6 @@ const deadFiles = new BoundedSet<string>(1000);
 
 function caseKey(moderationCase: ModerationCase): string {
   return `${moderationCase.guildId}:${moderationCase.caseId}`;
-}
-
-function defaultAvatarURL(userId: string): string {
-  let index = 0n;
-  try {
-    index = (BigInt(userId) >> 22n) % 6n;
-  } catch {
-    // Non-numeric IDs only appear in tests and fixtures; the first default avatar is fine.
-  }
-  return `https://cdn.discordapp.com/embed/avatars/${index}.png`;
 }
 
 /**
@@ -1842,7 +1832,7 @@ export class ModLogMessageService {
     try {
       return await this.client.users.fetch(userId);
     } catch (err) {
-      // The entry still renders from stored data; only the avatar or tag is lost.
+      // The entry still renders from stored data; only the tag is lost.
       this.logger.warn({ err, userId }, "Failed to fetch mod log user");
       return null;
     }
@@ -1857,13 +1847,13 @@ export class ModLogMessageService {
     moderationCase: ModerationCase,
     known: User | undefined,
   ): Promise<ModLogTarget> {
-    const user = known ?? (await this.resolveUser(moderationCase.userId));
+    const tag =
+      moderationCase.userTag ||
+      (known?.tag ?? (await this.resolveTag(moderationCase.userId)));
 
     return {
       id: moderationCase.userId,
-      username: moderationCase.userTag || user?.tag || moderationCase.userId,
-      avatarURL:
-        user?.displayAvatarURL?.() ?? defaultAvatarURL(moderationCase.userId),
+      username: tag || moderationCase.userId,
     };
   }
 }

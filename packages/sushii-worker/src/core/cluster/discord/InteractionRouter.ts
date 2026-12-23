@@ -3,7 +3,6 @@ import type {
   AnySelectMenuInteraction,
   AutocompleteFocusedOption,
   AutocompleteInteraction,
-  ButtonInteraction,
   ChatInputCommandInteraction,
   Client,
   ContextMenuCommandInteraction,
@@ -44,6 +43,7 @@ import type { InteractionMetrics } from "@/shared/infrastructure/metrics/Interac
 import type {
   AutocompleteHandler,
   ButtonHandler,
+  ButtonOrMenuItemInteraction,
   ModalHandler,
   SelectMenuHandler,
   SlashCommandHandler,
@@ -133,7 +133,7 @@ export function productEventNameFor(
   if (interaction.isContextMenuCommand()) {
     return "interaction.context_menu";
   }
-  if (interaction.isButton()) {
+  if (interaction.isButton() || interaction.isMenuActionItem()) {
     return "interaction.button";
   }
   if (interaction.isAnySelectMenu()) {
@@ -511,7 +511,7 @@ export default class InteractionRouter {
     }
 
     let handlers: readonly (ButtonHandler | SelectMenuHandler | ModalHandler)[];
-    if (interaction.isButton()) {
+    if (interaction.isButton() || interaction.isMenuActionItem()) {
       handlers = this.buttonHandlers;
     } else if (interaction.isAnySelectMenu()) {
       handlers = this.selectMenuHandlers;
@@ -879,12 +879,12 @@ export default class InteractionRouter {
   }
 
   /**
-   * Handle a pure button interaction
+   * Handle a click on a button or an overflow menu item
    *
-   * @param interaction button interaction
+   * @param interaction button or menu item interaction
    */
   private async handleButtonSubmit(
-    interaction: ButtonInteraction,
+    interaction: ButtonOrMenuItemInteraction,
   ): Promise<boolean> {
     // TODO: button / select menu handlers don't really need to be a collection
     // as we are always iterating through all handlers
@@ -1083,7 +1083,8 @@ export default class InteractionRouter {
 
             case InteractionType.MessageComponent: {
               switch (interaction.componentType) {
-                case ComponentType.Button: {
+                case ComponentType.Button:
+                case ComponentType.MenuActionItem: {
                   span.setAttribute(
                     "discord.component.custom_id",
                     scrubUrl(interaction.customId),

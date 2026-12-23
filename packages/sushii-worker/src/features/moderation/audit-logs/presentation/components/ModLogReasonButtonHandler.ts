@@ -1,4 +1,4 @@
-import type { ButtonInteraction, ModalSubmitInteraction } from "discord.js";
+import type { ModalSubmitInteraction } from "discord.js";
 import { MessageFlags } from "discord.js";
 import type { Logger } from "pino";
 
@@ -37,7 +37,10 @@ import type { ModLogRepository } from "@/features/moderation/shared/domain/repos
 import { parseReasonFields } from "@/features/moderation/shared/presentation/reasonFields";
 import { hasLiveDm } from "@/features/moderation/shared/presentation/views/ModLogMessageView";
 import customIds from "@/interactions/customIds";
-import { ButtonHandler } from "@/shared/presentation/handlers";
+import {
+  ButtonHandler,
+  type ButtonOrMenuItemInteraction,
+} from "@/shared/presentation/handlers";
 import {
   ANY_MOD_PERMISSION,
   requireMemberPermission,
@@ -53,7 +56,7 @@ interface RetryEntry {
 }
 
 function cachedDisplayName(
-  interaction: ButtonInteraction<"cached">,
+  interaction: ButtonOrMenuItemInteraction<"cached">,
   userId: string | null,
 ): string | null {
   if (!userId) {
@@ -110,7 +113,9 @@ export class ModLogReasonButtonHandler extends ButtonHandler {
     super();
   }
 
-  async handleInteraction(interaction: ButtonInteraction): Promise<void> {
+  async handleInteraction(
+    interaction: ButtonOrMenuItemInteraction,
+  ): Promise<void> {
     if (!interaction.inCachedGuild()) {
       throw new Error("Not a guild interaction");
     }
@@ -136,7 +141,7 @@ export class ModLogReasonButtonHandler extends ButtonHandler {
   }
 
   private async run(
-    interaction: ButtonInteraction<"cached">,
+    interaction: ButtonOrMenuItemInteraction<"cached">,
     caseId: string,
     retry?: RetryEntry & { token: string },
   ): Promise<void> {

@@ -4,9 +4,16 @@ import type {
   APIButtonComponentWithCustomId,
   APIContainerComponent,
   APIMediaGalleryComponent,
+  APIMenuActionItemComponent,
+  APIOverflowMenuComponent,
   APISectionComponent,
 } from "discord.js";
-import { ButtonStyle, ComponentType, MessageFlags } from "discord.js";
+import {
+  ButtonStyle,
+  ComponentType,
+  MenuActionItemStyle,
+  MessageFlags,
+} from "discord.js";
 
 import type {
   DMIntentSource,
@@ -117,7 +124,6 @@ function render(
     target: {
       id: TARGET,
       username: "spambot",
-      avatarURL: "https://cdn.discordapp.com/embed/avatars/4.png",
     },
     emojis,
     ...extra,
@@ -155,6 +161,19 @@ function buttons(
   return row?.components ?? [];
 }
 
+function menuGroups(
+  container: APIContainerComponent,
+): APIMenuActionItemComponent[][] {
+  const section = container.components[0] as APISectionComponent;
+  const menu = section.accessory as unknown as APIOverflowMenuComponent;
+  expect(menu.type).toBe(ComponentType.OverflowMenu);
+  return menu.groups.map((group) => [...group.components]);
+}
+
+function menuLabels(container: APIContainerComponent): string[][] {
+  return menuGroups(container).map((group) => group.map((item) => item.label));
+}
+
 const liveDm: DMResult = { channelId: DM_CHANNEL, messageId: DM_MESSAGE };
 
 describe("buildModLogMessage", () => {
@@ -165,23 +184,19 @@ describe("buildModLogMessage", () => {
 
     expect(allText(container)).toContain("**Note**\nWatch for alts");
     expect(allText(container)).not.toContain("**Reason**");
-    expect(buttons(container).map((b) => b.label)).toEqual([
-      "Edit note",
-      "Add proof",
-    ]);
+    expect(menuLabels(container)).toEqual([["Edit note", "Add proof"]]);
+    expect(buttons(container)).toEqual([]);
   });
 
   test("a note without text offers Set note", () => {
     const container = render(makeCase({ actionType: ActionType.Note }));
 
     expect(allText(container)).toContain("-# No note yet.");
-    expect(buttons(container).map((b) => b.label)).toEqual([
-      "Set note",
-      "Add proof",
-    ]);
+    expect(buttons(container).map((b) => b.label)).toEqual(["Set note"]);
+    expect(menuLabels(container)).toEqual([["Add proof"]]);
   });
 
-  test("one action row follows reason, proof, gallery and links before the timestamp", () => {
+  test("with a reason there is no button row between the links and the timestamp", () => {
     const container = render(makeCase({ reason: "Raid", dmResult: liveDm }), {
       proofs: [
         proof({
@@ -200,14 +215,12 @@ describe("buildModLogMessage", () => {
       ComponentType.TextDisplay,
       ComponentType.MediaGallery,
       ComponentType.TextDisplay,
-      ComponentType.Separator,
-      ComponentType.ActionRow,
       ComponentType.TextDisplay,
     ]);
     expect(container.components.at(-1)).toMatchObject({
       content: `-# <t:${ACTION_UNIX}:f>`,
     });
-    expect(container.components.at(-4)).toMatchObject({
+    expect(container.components.at(-2)).toMatchObject({
       content:
         "https://cdn.discordapp.com/attachments/1/2/log.txt?ex=1&is=2&hm=3&",
     });
@@ -274,15 +287,11 @@ describe("buildModLogMessage", () => {
     expect(allText(container)).not.toContain("attachment://");
   });
 
-  test("native ban without a reason highlights only Set reason", () => {
+  test("native ban without a reason keeps Set reason as the only button", () => {
     const container = render(makeCase());
 
     const section = container.components[0] as APISectionComponent;
     expect(section.type).toBe(ComponentType.Section);
-    expect(section.accessory).toMatchObject({
-      type: ComponentType.Thumbnail,
-      media: { url: "https://cdn.discordapp.com/embed/avatars/4.png" },
-    });
     expect(section.components[0]?.content).toBe(
       `### ${emojis.ban} Banned · Case #4822\n**User:** <@${TARGET}> · spambot · \`${TARGET}\`\n**Moderator:** <@${EXECUTOR}>`,
     );
@@ -303,12 +312,20 @@ describe("buildModLogMessage", () => {
           animated: false,
         },
       },
-      expect.objectContaining({
-        type: ComponentType.Button,
-        style: ButtonStyle.Secondary,
-        label: "Add proof",
-        custom_id: "caseProof/add/4822",
-      }),
+    ]);
+    expect(menuGroups(container)).toEqual([
+      [
+        expect.objectContaining({
+          type: ComponentType.MenuActionItem,
+          label: "Add proof",
+          custom_id: "caseProof/add/4822",
+          emoji: {
+            id: /:(\d+)>$/.exec(emojis.attachment)?.[1],
+            name: "attachment",
+            animated: false,
+          },
+        }),
+      ],
     ]);
   });
 
@@ -337,21 +354,24 @@ describe("buildModLogMessage", () => {
       "Spam\n-# Also included your server's ban message",
     );
 
-    const [edit, , deleteDm] = buttons(container);
+    expect(buttons(container)).toEqual([]);
+    const [[edit], [deleteDm]] = menuGroups(container) as {
+      custom_id: string;
+    }[][];
     expect(edit).toMatchObject({
       label: "Edit reason",
-      style: ButtonStyle.Secondary,
       custom_id: "/modlog/reason/4822",
     });
     expect(deleteDm).toMatchObject({
       label: "Delete DM",
-      style: ButtonStyle.Secondary,
+      style: MenuActionItemStyle.Danger,
+      description: "The user won't see the reason anymore",
     });
-    expect(parseModLogDmButtonId(deleteDm?.custom_id)).toEqual({
+    expect(parseModLogDmButtonId(deleteDm.custom_id)).toEqual({
       action: "delete",
       caseId: "4822",
     });
-    expect(deleteDm?.custom_id).toBe(
+    expect(deleteDm.custom_id).toBe(
       `/modlog/rmDM/4822/${DM_CHANNEL}/${DM_MESSAGE}`,
     );
   });
@@ -369,10 +389,7 @@ describe("buildModLogMessage", () => {
       `**${emojis.reason} Reason** · not sent (DM deleted)\nSpam`,
     );
     expect(allText(plain)).not.toContain("server's ban message");
-    expect(buttons(plain).map((b) => b.label)).toEqual([
-      "Edit reason",
-      "Add proof",
-    ]);
+    expect(menuLabels(plain)).toEqual([["Edit reason", "Add proof"]]);
 
     const withWho = render(
       makeCase({
@@ -441,10 +458,8 @@ describe("buildModLogMessage", () => {
       const container = render(makeCase({ actionType }));
       expect(allText(container)).not.toContain("DM");
       expect(allText(container)).not.toContain("(");
-      expect(buttons(container).map((b) => b.label)).toEqual([
-        label,
-        "Add proof",
-      ]);
+      expect(buttons(container).map((b) => b.label)).toEqual([label]);
+      expect(menuLabels(container)).toEqual([["Add proof"]]);
     }
   });
 
@@ -525,26 +540,21 @@ describe("buildModLogMessage", () => {
     expect(allText(container)).toContain("-# kept");
   });
 
-  test("suggestions share the action row and Delete DM stays last", () => {
+  test("suggestions join the menu and Delete DM keeps its own group", () => {
     const container = render(makeCase({ reason: "Spam", dmResult: liveDm }), {
       suggestProofButtonId: "suggest/4822",
     });
-    expect(
-      container.components.filter((c) => c.type === ComponentType.ActionRow),
-    ).toHaveLength(1);
-    expect(buttons(container).map((b) => b.label)).toEqual([
-      "Edit reason",
-      "Add proof",
-      "Suggested proof",
-      "Delete DM",
+    expect(menuLabels(container)).toEqual([
+      ["Edit reason", "Add proof", "Suggested proof"],
+      ["Delete DM"],
     ]);
-    expect(
-      buttons(container).every((b) => b.style === ButtonStyle.Secondary),
-    ).toBe(true);
-    expect(buttons(container)[2]?.custom_id).toBe("suggest/4822");
+    expect(menuGroups(container)[0]?.[2]).toMatchObject({
+      custom_id: "suggest/4822",
+      emoji: { name: "💡" },
+    });
   });
 
-  test("confirm state swaps the buttons for Delete DM / Cancel", () => {
+  test("confirm state shows Delete DM / Cancel and takes Delete DM out of the menu", () => {
     const container = render(makeCase({ reason: "Spam", dmResult: liveDm }), {
       confirmDeleteDm: true,
     });
@@ -556,6 +566,7 @@ describe("buildModLogMessage", () => {
       "Delete DM",
       "Cancel",
     ]);
+    expect(menuLabels(container)).toEqual([["Edit reason", "Add proof"]]);
     const [confirm, cancel] = buttons(container);
     expect(confirm).toMatchObject({
       label: "Delete DM",
@@ -577,8 +588,8 @@ describe("buildModLogMessage", () => {
       emojis: blank,
     });
 
-    for (const b of buttons(container)) {
-      expect(b.emoji).toBeUndefined();
+    for (const item of menuGroups(container).flat()) {
+      expect(item.emoji).toBeUndefined();
     }
     expect(allText(container)).toContain("### Banned · Case #4822");
     expect(allText(container)).toContain("**Reason** · sent by DM\nx");
@@ -625,7 +636,6 @@ describe("buildModLogMessage", () => {
       target: {
         id: TARGET,
         username: "evil_*name*",
-        avatarURL: "https://cdn.discordapp.com/embed/avatars/4.png",
       },
     });
 
@@ -640,7 +650,6 @@ describe("buildLegacyConversionBody", () => {
       target: {
         id: TARGET,
         username: "spambot",
-        avatarURL: "https://x.test/a.png",
       },
       emojis,
     });
@@ -660,7 +669,6 @@ describe("buildLegacyConversionBody", () => {
       target: {
         id: TARGET,
         username: "spambot",
-        avatarURL: "https://x.test/a.png",
       },
       emojis,
     });

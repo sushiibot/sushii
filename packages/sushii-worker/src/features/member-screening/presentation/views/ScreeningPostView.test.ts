@@ -13,32 +13,34 @@ const BARS_OPEN =
 
 const SEPARATOR = { type: 14, divider: true, spacing: 1 };
 
-const IGNORE_SELECT_ROW = {
-  type: 1,
-  components: [
+const IGNORE_MENU = {
+  type: 25,
+  groups: [
     {
-      type: 3,
-      custom_id: "/screening/ignore/9431",
-      placeholder: "Ignore…",
-      options: [
+      label: "Ignore as",
+      components: [
         {
+          type: 26,
           label: "Too minor",
-          value: "too_minor",
+          custom_id: "/screening/ignore/9431/too_minor",
           description: "Real, but not worth a review",
         },
         {
+          type: 26,
           label: "Allowed here",
-          value: "allowed_here",
+          custom_id: "/screening/ignore/9431/allowed_here",
           description: "This server permits it",
         },
         {
+          type: 26,
           label: "Not a violation",
-          value: "not_violation",
+          custom_id: "/screening/ignore/9431/not_violation",
           description: "The model got it wrong",
         },
         {
+          type: 26,
           label: "Wrong category",
-          value: "wrong_category",
+          custom_id: "/screening/ignore/9431/wrong_category",
           description: "A real problem, wrong label",
         },
       ],
@@ -153,7 +155,6 @@ describe("buildScreeningPost", () => {
         },
         SEPARATOR,
         { type: 10, content: `${BARS_OPEN}\n-# \`scr-9431\`` },
-        IGNORE_SELECT_ROW,
         {
           type: 1,
           components: [
@@ -170,6 +171,7 @@ describe("buildScreeningPost", () => {
               custom_id: "/screening/action/ban/9431",
             },
             JUMP_BUTTON,
+            IGNORE_MENU,
           ],
         },
       ],
@@ -346,11 +348,16 @@ describe("buildScreeningPost", () => {
           "> The image shows a cartoon depiction of a woman with exposed nipples.\n-# `scr-9502`",
       },
     ]);
-    expect(kids(json)).toHaveLength(4);
+    expect(kids(json)).toHaveLength(3);
     expect(JSON.stringify(json)).not.toContain("```");
-    const select = kids(kids(json)[2])[0];
-    expect(select?.custom_id).toBe("/screening/ignore/9502");
-    expect(kids(lastRow(json)).map((c) => c.custom_id ?? c.url)).toEqual([
+    expect(JSON.stringify(kids(lastRow(json)).at(-1))).toContain(
+      "/screening/ignore/9502/too_minor",
+    );
+    expect(
+      kids(lastRow(json))
+        .slice(0, -1)
+        .map((c) => c.custom_id ?? c.url),
+    ).toEqual([
       "/screening/action/timeout/9502",
       "/screening/action/ban/9502",
       JUMP,
@@ -451,12 +458,12 @@ describe("buildScreeningPost", () => {
 
   test("a deleted message disables the jump button", () => {
     const json = render(verdict({ messageDeleted: true }));
-    expect(kids(lastRow(json)).at(-1)).toEqual({
+    expect(kids(lastRow(json)).at(-2)).toEqual({
       ...JUMP_BUTTON,
       disabled: true,
     });
 
-    expect(kids(lastRow(render(verdict()))).at(-1)).toEqual(JUMP_BUTTON);
+    expect(kids(lastRow(render(verdict()))).at(-2)).toEqual(JUMP_BUTTON);
   });
 
   test("long lines are truncated without splitting surrogate pairs", () => {

@@ -1,3 +1,7 @@
+import type {
+  MessageActionRowComponentBuilder,
+  OverflowMenuBuilder,
+} from "discord.js";
 import {
   ActionRowBuilder,
   ButtonBuilder,
@@ -8,14 +12,13 @@ import {
   SectionBuilder,
   SeparatorBuilder,
   SeparatorSpacingSize,
-  StringSelectMenuBuilder,
-  StringSelectMenuOptionBuilder,
   TextDisplayBuilder,
   ThumbnailBuilder,
   escapeMarkdown,
 } from "discord.js";
 
 import customIds from "@/interactions/customIds";
+import { buildOverflowMenu } from "@/shared/presentation/overflowMenu";
 
 import { SCREENING_RULES } from "../../domain/rules";
 import type {
@@ -252,6 +255,22 @@ function actionButton(
     );
 }
 
+function ignoreMenu(verdict: ScreeningVerdict): OverflowMenuBuilder {
+  return buildOverflowMenu([
+    {
+      label: "Ignore as",
+      items: IGNORE_REASON_OPTIONS.map((option) => ({
+        label: option.label,
+        description: option.description,
+        customId: customIds.screeningIgnoreAs.compile({
+          verdictId: verdict.id.toString(),
+          reason: option.value,
+        }),
+      })),
+    },
+  ]);
+}
+
 function addControls(
   container: ContainerBuilder,
   verdict: ScreeningVerdict,
@@ -268,24 +287,6 @@ function addControls(
 
   const buttons: ButtonBuilder[] = [];
   if (verdict.outcome === null) {
-    const select = new StringSelectMenuBuilder()
-      .setCustomId(
-        customIds.screeningIgnore.compile({
-          verdictId: verdict.id.toString(),
-        }),
-      )
-      .setPlaceholder("Ignore…")
-      .addOptions(
-        IGNORE_REASON_OPTIONS.map((o) =>
-          new StringSelectMenuOptionBuilder()
-            .setLabel(o.label)
-            .setValue(o.value)
-            .setDescription(o.description),
-        ),
-      );
-    container.addActionRowComponents(
-      new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(select),
-    );
     buttons.push(
       actionButton(verdict, "timeout", "Timeout", ButtonStyle.Secondary),
       actionButton(verdict, "ban", "Ban", ButtonStyle.Danger),
@@ -309,9 +310,15 @@ function addControls(
     }
   }
   buttons.push(jump);
-  container.addActionRowComponents(
-    new ActionRowBuilder<ButtonBuilder>().addComponents(buttons),
-  );
+
+  const row =
+    new ActionRowBuilder<MessageActionRowComponentBuilder>().addComponents(
+      buttons,
+    );
+  if (verdict.outcome === null) {
+    row.addComponents(ignoreMenu(verdict));
+  }
+  container.addActionRowComponents(row);
 }
 
 /** Rebuilt from the stored verdict on every edit (ignore, mod action, delete), so the post never

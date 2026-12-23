@@ -39,6 +39,7 @@ import { ScreeningAutomodHandler } from "./presentation/events/ScreeningAutomodH
 import { ScreeningMessageDeleteHandler } from "./presentation/events/ScreeningMessageDeleteHandler";
 import { ScreeningMessageHandler } from "./presentation/events/ScreeningMessageHandler";
 import { ScreeningActionButtonHandler } from "./presentation/handlers/ScreeningActionButtonHandler";
+import { ScreeningIgnoreMenuHandler } from "./presentation/handlers/ScreeningIgnoreMenuHandler";
 import { ScreeningIgnoreSelectHandler } from "./presentation/handlers/ScreeningIgnoreSelectHandler";
 import { ScreeningRulesController } from "./presentation/handlers/ScreeningRulesController";
 
@@ -199,14 +200,20 @@ export function setupMemberScreeningFeature({
         createReasonFormDeps(db, logger, moderationMetrics),
         logger.child({ buttonHandler: "screening-action" }),
       ),
-    ],
-    selectMenuHandlers: [
-      new ScreeningIgnoreSelectHandler(
-        verdictRepository,
+      new ScreeningIgnoreMenuHandler({
+        verdictRepo: verdictRepository,
         renderer,
         metrics,
-        logger.child({ selectMenuHandler: "screening-ignore" }),
-      ),
+        logger: logger.child({ buttonHandler: "screening-ignore" }),
+      }),
+    ],
+    selectMenuHandlers: [
+      new ScreeningIgnoreSelectHandler({
+        verdictRepo: verdictRepository,
+        renderer,
+        metrics,
+        logger: logger.child({ selectMenuHandler: "screening-ignore" }),
+      }),
     ],
     eventHandlers,
     tasks: [

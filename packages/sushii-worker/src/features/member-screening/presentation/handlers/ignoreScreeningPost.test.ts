@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test";
-import type { AnySelectMenuInteraction } from "discord.js";
+import type {
+  AnySelectMenuInteraction,
+  MenuActionItemInteraction,
+} from "discord.js";
 import {
   ContainerBuilder,
   MessageFlags,
@@ -10,6 +13,7 @@ import pino from "pino";
 import type { ScreeningMetrics } from "../../domain/ScreeningMetrics";
 import type { ScreeningVerdictRepository } from "../../domain/repositories/ScreeningVerdictRepository";
 import type { ScreeningVerdict } from "../../domain/types";
+import { ScreeningIgnoreMenuHandler } from "./ScreeningIgnoreMenuHandler";
 import { ScreeningIgnoreSelectHandler } from "./ScreeningIgnoreSelectHandler";
 
 const GUILD = "187450744427773963";
@@ -53,7 +57,7 @@ function makeInteraction(opts: { value?: string; granted?: bigint[] } = {}) {
   };
 }
 
-describe("ScreeningIgnoreSelectHandler", () => {
+describe("ignoring a screening post", () => {
   let repo: ReturnType<typeof makeRepo>;
   let container: ContainerBuilder;
   let renderer: { renderPost: ReturnType<typeof mock> };
@@ -62,18 +66,21 @@ describe("ScreeningIgnoreSelectHandler", () => {
     recordOutcome: ReturnType<typeof mock>;
   };
   let handler: ScreeningIgnoreSelectHandler;
+  let menuHandler: ScreeningIgnoreMenuHandler;
 
   beforeEach(() => {
     repo = makeRepo();
     container = new ContainerBuilder();
     renderer = { renderPost: mock(async () => container) };
     metrics = { recordCheck: mock(), recordOutcome: mock() };
-    handler = new ScreeningIgnoreSelectHandler(
-      repo as unknown as ScreeningVerdictRepository,
+    const deps = {
+      verdictRepo: repo as unknown as ScreeningVerdictRepository,
       renderer,
-      metrics as ScreeningMetrics,
-      pino({ level: "silent" }),
-    );
+      metrics: metrics as ScreeningMetrics,
+      logger: pino({ level: "silent" }),
+    };
+    handler = new ScreeningIgnoreSelectHandler(deps);
+    menuHandler = new ScreeningIgnoreMenuHandler(deps);
   });
 
   async function run(interaction: ReturnType<typeof makeInteraction>) {
@@ -86,6 +93,45 @@ describe("ScreeningIgnoreSelectHandler", () => {
     expect(
       handler.customIDMatch(`/screening/ignore/${VERDICT_ID}`),
     ).toBeTruthy();
+  });
+
+  test("the dropdown and the menu items route to their own handler", () => {
+    const menuId = `/screening/ignore/${VERDICT_ID}/too_minor`;
+
+    expect(menuHandler.customIDMatch(menuId)).toBeTruthy();
+    expect(handler.customIDMatch(menuId)).toBe(false);
+    expect(menuHandler.customIDMatch(`/screening/ignore/${VERDICT_ID}`)).toBe(
+      false,
+    );
+  });
+
+  test("a menu item ignores the post for the reason in its custom id", async () => {
+    const interaction = makeInteraction();
+    interaction.customId = `/screening/ignore/${VERDICT_ID}/not_violation`;
+
+    await menuHandler.handleInteraction(
+      interaction as unknown as MenuActionItemInteraction,
+    );
+
+    expect(repo.setIgnored).toHaveBeenCalledWith(
+      POST,
+      MOD,
+      "not_violation",
+      expect.any(Date),
+    );
+    expect(interaction.update).toHaveBeenCalledTimes(1);
+  });
+
+  test("a menu item with an unknown reason is refused", async () => {
+    const interaction = makeInteraction();
+    interaction.customId = `/screening/ignore/${VERDICT_ID}/spam`;
+
+    await menuHandler.handleInteraction(
+      interaction as unknown as MenuActionItemInteraction,
+    );
+
+    expect(interaction.reply).toHaveBeenCalledTimes(1);
+    expect(repo.setIgnored).not.toHaveBeenCalled();
   });
 
   test("denies members without Manage Messages", async () => {

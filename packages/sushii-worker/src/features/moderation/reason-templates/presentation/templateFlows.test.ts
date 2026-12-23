@@ -275,6 +275,32 @@ describe("ReasonTemplatesPanelButtonHandler", () => {
     );
   });
 
+  test("a saved edit returns to the list the menu was on", async () => {
+    const { service, list } = makeService();
+    const modal = makeSubmit();
+
+    await handler(service).handleInteraction(
+      makeButton(buildTemplateActionId("edit", "11", 2), modal.submit)
+        .interaction,
+    );
+
+    expect(list).toHaveBeenLastCalledWith(GUILD_ID, 2);
+    expect(contentOf(modal.update.mock.calls[0][0])).toContain("Saved `!spam`");
+  });
+
+  test("Manage on an older panel refreshes it into the current list", async () => {
+    const { service, list } = makeService();
+    const button = makeButton(
+      buildTemplateActionId("manage", "11", 3),
+      "timeout",
+    );
+
+    await handler(service).handleInteraction(button.interaction);
+
+    expect(list).toHaveBeenCalledWith(GUILD_ID, 3);
+    expect(button.update).toHaveBeenCalledTimes(1);
+  });
+
   test("a non-mod click is refused before anything loads", async () => {
     const { service, get } = makeService();
     const button = makeButton(

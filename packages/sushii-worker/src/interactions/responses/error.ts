@@ -5,6 +5,7 @@ import type {
   ContextMenuCommandInteraction,
   InteractionEditReplyOptions,
   InteractionReplyOptions,
+  MenuActionItemInteraction,
   ModalSubmitInteraction,
 } from "discord.js";
 import {
@@ -25,6 +26,7 @@ export type ReplyableInteraction =
   | ChatInputCommandInteraction
   | ContextMenuCommandInteraction
   | ButtonInteraction
+  | MenuActionItemInteraction
   | AnySelectMenuInteraction
   | ModalSubmitInteraction;
 

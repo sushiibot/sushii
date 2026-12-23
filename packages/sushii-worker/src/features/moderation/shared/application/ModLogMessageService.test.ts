@@ -458,7 +458,7 @@ describe("ModLogMessageService.render", () => {
     expect(json).toContain(`**Moderator:** <@${EXECUTOR}> · tzuyu`);
   });
 
-  test("falls back to a default avatar when the user can't be fetched", async () => {
+  test("still renders the target when the user can't be fetched", async () => {
     const { service } = setup({
       userFetch: mock(async () => {
         throw new Error("Unknown User");
@@ -468,7 +468,6 @@ describe("ModLogMessageService.render", () => {
     const json = text(await service.render(makeCase()));
 
     expect(json).toContain(`**User:** <@${TARGET}>`);
-    expect(json).toMatch(/embed\/avatars\/\d\.png/);
   });
 
   test("offers Suggested proof with no proof or suggestion-only proof", async () => {

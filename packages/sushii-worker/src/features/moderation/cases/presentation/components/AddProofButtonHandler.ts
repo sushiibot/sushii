@@ -1,7 +1,6 @@
 import type {
   APIComponentInContainer,
   APIMessageTopLevelComponent,
-  ButtonInteraction,
   Message,
   ModalMessageModalSubmitInteraction,
   ModalSubmitInteraction,
@@ -68,7 +67,10 @@ import {
 } from "@/features/moderation/shared/presentation/proof/proofMessages";
 import { getErrorMessage } from "@/interactions/responses/error";
 import type { GuildConfigRepository } from "@/shared/domain/repositories/GuildConfigRepository";
-import { ButtonHandler } from "@/shared/presentation/handlers";
+import {
+  ButtonHandler,
+  type ButtonOrMenuItemInteraction,
+} from "@/shared/presentation/handlers";
 import {
   ANY_MOD_PERMISSION,
   requireMemberPermission,
@@ -211,7 +213,9 @@ export class AddProofButtonHandler extends ButtonHandler {
     this.now = deps.now ?? Date.now;
   }
 
-  async handleInteraction(interaction: ButtonInteraction): Promise<void> {
+  async handleInteraction(
+    interaction: ButtonOrMenuItemInteraction,
+  ): Promise<void> {
     if (!interaction.inCachedGuild()) {
       throw new Error("Not a guild interaction");
     }
@@ -300,7 +304,7 @@ export class AddProofButtonHandler extends ButtonHandler {
    * must be the first response; uncached private threads are left out.
    */
   private async offeredSuggestions(
-    interaction: ButtonInteraction<"cached">,
+    interaction: ButtonOrMenuItemInteraction<"cached">,
     cases: ModerationCase[],
   ): Promise<OfferedSuggestions | null> {
     const flow = this.deps.suggestionFlow;

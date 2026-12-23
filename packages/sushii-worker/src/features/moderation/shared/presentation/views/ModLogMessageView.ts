@@ -1,3 +1,4 @@
+import type { OverflowMenuBuilder } from "discord.js";
 import {
   ActionRowBuilder,
   ButtonBuilder,
@@ -11,13 +12,16 @@ import {
   SeparatorBuilder,
   SeparatorSpacingSize,
   TextDisplayBuilder,
-  ThumbnailBuilder,
   escapeMarkdown,
 } from "discord.js";
 
 import type { BotEmojiNameType, EmojiMap } from "@/features/bot-emojis/domain";
 import type { TimeoutChange } from "@/features/moderation/audit-logs/domain/value-objects/TimeoutChange";
 import dayjs from "@/shared/domain/dayjs";
+import {
+  type MenuItemOptions,
+  buildOverflowMenu,
+} from "@/shared/presentation/overflowMenu";
 import Color from "@/utils/colors";
 
 import type { CaseProof } from "../../domain/entities/CaseProof";
@@ -27,9 +31,9 @@ import {
   ActionTypeBotEmojis,
 } from "../../domain/value-objects/ActionType";
 import { isGalleryMedia } from "../caseMedia";
+import { buildAddProofCustomId } from "../proof/customIds";
 import {
   PROOF_EMOJIS,
-  addProofButton,
   proofEntryText,
   proofFileLinks,
   proofHeading,
@@ -84,7 +88,6 @@ export type ModLogProof = Pick<
 export interface ModLogTarget {
   id: string;
   username: string;
-  avatarURL: string;
 }
 
 export interface ModLogMessageInput {
@@ -107,11 +110,11 @@ export interface ModLogMessageInput {
   proofs?: readonly ModLogProof[];
   /** Raw link to the first overflow reply, when any proof lives there. */
   moreProofUrl?: string | null;
-  /** Custom id of the Suggested proof button, shown only while the case has no proof. */
+  /** Custom id of the Suggested proof menu item, shown only while the case has no proof. */
   suggestProofButtonId?: string | null;
   /** The DM carried the server's custom text for this action from `/settings`. */
   dmIncludedServerText?: boolean;
-  /** Swaps the case action row for the in-place Delete DM confirmation. */
+  /** Shows the in-place Delete DM confirmation. */
   confirmDeleteDm?: boolean;
   /** Shown as the executor when the case has none, e.g. the bot's own ID. */
   fallbackExecutorId?: string | null;
@@ -326,56 +329,66 @@ function reasonLabel(type: ActionType): "reason" | "note" {
   return type === ActionType.Note ? "note" : "reason";
 }
 
-function buildCaseActionRow(
-  input: ModLogMessageInput,
-): ActionRowBuilder<ButtonBuilder> {
+function setReasonButton(input: ModLogMessageInput): ButtonBuilder {
   const { moderationCase, emojis } = input;
-  const reasonId = buildModLogReasonButtonId(moderationCase.caseId);
-  const label = reasonLabel(moderationCase.actionType);
-  const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
-    moderationCase.reason
-      ? button(
-          `Edit ${label}`,
-          reasonId,
-          ButtonStyle.Secondary,
-          emojis.message_edit,
-        )
-      : button(
-          `Set ${label}`,
-          reasonId,
-          ButtonStyle.Primary,
-          emojis.message_edit,
-        ),
+  return button(
+    `Set ${reasonLabel(moderationCase.actionType)}`,
+    buildModLogReasonButtonId(moderationCase.caseId),
+    ButtonStyle.Primary,
+    emojis.message_edit,
   );
+}
 
-  row.addComponents(
-    addProofButton([moderationCase.caseId], emojis).setStyle(
-      ButtonStyle.Secondary,
-    ),
-  );
+function buildCaseMenu(input: ModLogMessageInput): OverflowMenuBuilder {
+  const { moderationCase, emojis } = input;
+  const items: MenuItemOptions[] = [];
+  if (moderationCase.reason) {
+    items.push({
+      label: `Edit ${reasonLabel(moderationCase.actionType)}`,
+      customId: buildModLogReasonButtonId(moderationCase.caseId),
+      emoji: emojis.message_edit,
+    });
+  }
+
+  items.push({
+    label: "Add proof",
+    customId: buildAddProofCustomId([moderationCase.caseId]),
+    emoji: emojis.attachment,
+  });
+
   if (
     input.suggestProofButtonId &&
     (input.proofs ?? []).every((proof) => proof.source === "suggestion")
   ) {
-    row.addComponents(
-      new ButtonBuilder()
-        .setStyle(ButtonStyle.Secondary)
-        .setLabel("Suggested proof")
-        .setEmoji("💡")
-        .setCustomId(input.suggestProofButtonId),
-    );
+    items.push({
+      label: "Suggested proof",
+      customId: input.suggestProofButtonId,
+      emoji: "💡",
+    });
   }
 
-  const deleteDmId = hasLiveDm(moderationCase)
-    ? buildModLogDeleteDmButtonId(moderationCase)
-    : null;
-  if (deleteDmId) {
-    row.addComponents(
-      button("Delete DM", deleteDmId, ButtonStyle.Secondary, emojis.trash),
-    );
-  }
+  // Left out while the confirmation is open, which has its own Delete DM button.
+  const deleteDmId =
+    hasLiveDm(moderationCase) && !input.confirmDeleteDm
+      ? buildModLogDeleteDmButtonId(moderationCase)
+      : null;
 
-  return row;
+  return buildOverflowMenu([
+    { items },
+    {
+      items: deleteDmId
+        ? [
+            {
+              label: "Delete DM",
+              description: "The user won't see the reason anymore",
+              customId: deleteDmId,
+              emoji: emojis.trash,
+              danger: true,
+            },
+          ]
+        : [],
+    },
+  ]);
 }
 
 function buildReasonHeading(input: ModLogMessageInput): string {
@@ -498,7 +511,7 @@ export function buildModLogMessage(input: ModLogMessageInput): ModLogMessage {
     .addSectionComponents(
       new SectionBuilder()
         .addTextDisplayComponents(new TextDisplayBuilder().setContent(header))
-        .setThumbnailAccessory(new ThumbnailBuilder().setURL(target.avatarURL)),
+        .setOverflowMenuAccessory(buildCaseMenu(input)),
     );
 
   if (factsText) {
@@ -534,13 +547,19 @@ export function buildModLogMessage(input: ModLogMessageInput): ModLogMessage {
     );
   }
 
-  container.addSeparatorComponents(separator());
   if (confirm) {
     container
+      .addSeparatorComponents(separator())
       .addTextDisplayComponents(confirm.prompt)
       .addActionRowComponents(confirm.row);
-  } else {
-    container.addActionRowComponents(buildCaseActionRow(input));
+  } else if (!moderationCase.reason) {
+    container
+      .addSeparatorComponents(separator())
+      .addActionRowComponents(
+        new ActionRowBuilder<ButtonBuilder>().addComponents(
+          setReasonButton(input),
+        ),
+      );
   }
 
   // Timestamps render as a full-size pill even in small text, so it sits last like a footer.

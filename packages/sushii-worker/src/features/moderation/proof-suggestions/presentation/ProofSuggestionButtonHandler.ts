@@ -1,7 +1,4 @@
-import type {
-  APIMessageTopLevelComponent,
-  ButtonInteraction,
-} from "discord.js";
+import type { APIMessageTopLevelComponent } from "discord.js";
 import { ComponentType, MessageFlags } from "discord.js";
 
 import {
@@ -10,7 +7,10 @@ import {
 } from "@/features/moderation/cases/presentation/components/AddProofButtonHandler";
 import type { ModerationCase } from "@/features/moderation/shared/domain/entities/ModerationCase";
 import { buildAddProofCustomId } from "@/features/moderation/shared/presentation/proof/customIds";
-import { ButtonHandler } from "@/shared/presentation/handlers";
+import {
+  ButtonHandler,
+  type ButtonOrMenuItemInteraction,
+} from "@/shared/presentation/handlers";
 import {
   ANY_MOD_PERMISSION,
   requireMemberPermission,
@@ -66,7 +66,7 @@ function ephemeral(message: NoticeMessage) {
 }
 
 function postedOf(
-  interaction: ButtonInteraction,
+  interaction: ButtonOrMenuItemInteraction,
 ): APIMessageTopLevelComponent[] {
   return interaction.message.components.map((c) =>
     c.toJSON(),
@@ -122,7 +122,9 @@ export class ProofSuggestionButtonHandler extends ButtonHandler {
     this.now = deps.now ?? Date.now;
   }
 
-  async handleInteraction(interaction: ButtonInteraction): Promise<void> {
+  async handleInteraction(
+    interaction: ButtonOrMenuItemInteraction,
+  ): Promise<void> {
     if (!interaction.inCachedGuild()) {
       throw new Error("Not a guild interaction");
     }
@@ -170,7 +172,7 @@ export class ProofSuggestionButtonHandler extends ButtonHandler {
   }
 
   private async review(
-    interaction: ButtonInteraction<"cached">,
+    interaction: ButtonOrMenuItemInteraction<"cached">,
     button: Extract<SuggestButton, { kind: "review" }>,
   ): Promise<void> {
     const { flow } = this.deps;
@@ -222,7 +224,7 @@ export class ProofSuggestionButtonHandler extends ButtonHandler {
 
   /** The clicker's own suggestions, or null after telling them the set changed. */
   private async current(
-    interaction: ButtonInteraction<"cached">,
+    interaction: ButtonOrMenuItemInteraction<"cached">,
     moderationCase: ModerationCase,
     fingerprint: string,
     changedText: string,
@@ -242,7 +244,7 @@ export class ProofSuggestionButtonHandler extends ButtonHandler {
   }
 
   private async addAll(
-    interaction: ButtonInteraction<"cached">,
+    interaction: ButtonOrMenuItemInteraction<"cached">,
     caseId: string,
     fingerprint: string,
   ): Promise<void> {
@@ -300,7 +302,7 @@ export class ProofSuggestionButtonHandler extends ButtonHandler {
 
   /** Best effort: the proof is saved and the mod log entry shows it either way. */
   private async refreshResponse(
-    interaction: ButtonInteraction<"cached">,
+    interaction: ButtonOrMenuItemInteraction<"cached">,
     moderationCase: ModerationCase,
   ): Promise<void> {
     const { caseId } = moderationCase;
@@ -347,7 +349,7 @@ export class ProofSuggestionButtonHandler extends ButtonHandler {
   }
 
   private async addSelected(
-    interaction: ButtonInteraction<"cached">,
+    interaction: ButtonOrMenuItemInteraction<"cached">,
     caseId: string,
     fingerprint: string,
   ): Promise<void> {
@@ -414,7 +416,7 @@ export class ProofSuggestionButtonHandler extends ButtonHandler {
   }
 
   private async undo(
-    interaction: ButtonInteraction<"cached">,
+    interaction: ButtonOrMenuItemInteraction<"cached">,
     caseId: string,
     batchId: string,
   ): Promise<void> {

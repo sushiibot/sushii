@@ -1,8 +1,10 @@
-import type { ButtonInteraction } from "discord.js";
 import type { Logger } from "pino";
 
 import type { BotEmojiRepository } from "@/features/bot-emojis/domain";
-import { ButtonHandler } from "@/shared/presentation/handlers";
+import {
+  ButtonHandler,
+  type ButtonOrMenuItemInteraction,
+} from "@/shared/presentation/handlers";
 import {
   ANY_MOD_PERMISSION,
   requireMemberPermission,
@@ -22,9 +24,9 @@ import {
   MISSING_TEMPLATE_NOTICE,
   addedNotice,
   buildDeleteConfirmMessage,
-  buildDetailMessage,
   buildListMessage,
   deletedNotice,
+  savedNotice,
 } from "../views/ReasonTemplatesPanelView";
 import { buildReasonTemplateErrorMessage } from "../views/reasonTemplateErrors";
 import {
@@ -45,7 +47,9 @@ export class ReasonTemplatesPanelButtonHandler extends ButtonHandler {
     super();
   }
 
-  async handleInteraction(interaction: ButtonInteraction): Promise<void> {
+  async handleInteraction(
+    interaction: ButtonOrMenuItemInteraction,
+  ): Promise<void> {
     if (!interaction.inCachedGuild()) {
       throw new Error("Must be in guild.");
     }
@@ -71,13 +75,12 @@ export class ReasonTemplatesPanelButtonHandler extends ButtonHandler {
 
     switch (action.action) {
       case "page":
+      case "manage":
+        // Older panels still have Manage buttons; the list now has their actions.
         await this.showList(interaction, action.page, emojis);
         return;
       case "add":
         await this.add(interaction, emojis);
-        return;
-      case "manage":
-        await this.showDetail(interaction, action, emojis);
         return;
       case "edit":
         await this.edit(interaction, action, emojis);
@@ -92,7 +95,7 @@ export class ReasonTemplatesPanelButtonHandler extends ButtonHandler {
   }
 
   private async showList(
-    interaction: ButtonInteraction<"cached">,
+    interaction: ButtonOrMenuItemInteraction<"cached">,
     page: number,
     emojis: ReasonTemplatesEmojis,
     notice: string | null = null,
@@ -105,25 +108,8 @@ export class ReasonTemplatesPanelButtonHandler extends ButtonHandler {
     await interaction.update(buildListMessage(list, emojis, notice));
   }
 
-  private async showDetail(
-    interaction: ButtonInteraction<"cached">,
-    { templateId, page }: TemplateAction,
-    emojis: ReasonTemplatesEmojis,
-  ): Promise<void> {
-    const template = await this.reasonTemplateService.get(
-      interaction.guildId,
-      templateId,
-    );
-    if (!template) {
-      await this.showList(interaction, page, emojis, MISSING_TEMPLATE_NOTICE);
-      return;
-    }
-
-    await interaction.update(buildDetailMessage(template, page, emojis));
-  }
-
   private async confirmDelete(
-    interaction: ButtonInteraction<"cached">,
+    interaction: ButtonOrMenuItemInteraction<"cached">,
     { templateId, page }: TemplateAction,
     emojis: ReasonTemplatesEmojis,
   ): Promise<void> {
@@ -140,7 +126,7 @@ export class ReasonTemplatesPanelButtonHandler extends ButtonHandler {
   }
 
   private async delete(
-    interaction: ButtonInteraction<"cached">,
+    interaction: ButtonOrMenuItemInteraction<"cached">,
     { templateId, page }: TemplateAction,
     emojis: ReasonTemplatesEmojis,
   ): Promise<void> {
@@ -175,7 +161,7 @@ export class ReasonTemplatesPanelButtonHandler extends ButtonHandler {
   }
 
   private async add(
-    interaction: ButtonInteraction<"cached">,
+    interaction: ButtonOrMenuItemInteraction<"cached">,
     emojis: ReasonTemplatesEmojis,
   ): Promise<void> {
     if (
@@ -225,7 +211,7 @@ export class ReasonTemplatesPanelButtonHandler extends ButtonHandler {
   }
 
   private async edit(
-    interaction: ButtonInteraction<"cached">,
+    interaction: ButtonOrMenuItemInteraction<"cached">,
     { templateId, page }: TemplateAction,
     emojis: ReasonTemplatesEmojis,
   ): Promise<void> {
@@ -272,7 +258,11 @@ export class ReasonTemplatesPanelButtonHandler extends ButtonHandler {
       return;
     }
 
-    const message = buildDetailMessage(updated.val, page, emojis);
+    const list = await this.reasonTemplateService.list(
+      interaction.guildId,
+      page,
+    );
+    const message = buildListMessage(list, emojis, savedNotice(updated.val));
     if (submit.isFromMessage()) {
       await submit.update(message);
     } else {
