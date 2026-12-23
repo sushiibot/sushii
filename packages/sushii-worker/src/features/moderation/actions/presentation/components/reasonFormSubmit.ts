@@ -184,7 +184,10 @@ export async function completeReasonForm(
   await interaction.followUp(plainEphemeral(note));
 }
 
-export type FieldValues = Record<string, string | boolean | readonly string[]>;
+export type FieldValues = Record<
+  string,
+  string | number | boolean | readonly string[]
+>;
 
 /** Everything a submit carried, so a Try again form can reopen prefilled. */
 export function captureModalValues(
