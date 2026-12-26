@@ -3,8 +3,8 @@ import { DiscordAPIError, RESTJSONErrorCodes } from "discord.js";
 import type { Logger } from "pino";
 
 import type { Giveaway } from "../domain/entities/Giveaway";
-import type { DrawResult, GiveawayDrawService } from "./GiveawayDrawService";
-import type { GiveawayEntryCacheService } from "./GiveawayEntryCacheService";
+import type { GiveawayDrawService } from "./GiveawayDrawService";
+import type { GiveawayEntryCountService } from "./GiveawayEntryCountService";
 import type { GiveawayEntryService } from "./GiveawayEntryService";
 import type { GiveawayService } from "./GiveawayService";
 
@@ -49,6 +49,8 @@ export type EndGiveawayResult =
       winnerIds: string[];
       hasInsufficientWinners: boolean;
       reason?: string;
+      /** False if winners were drawn but couldn't be posted in the channel */
+      announced: boolean;
     }
   /** Ended without drawing because the channel is gone */
   | { status: "endedWithoutDraw"; reason: string }
@@ -60,14 +62,15 @@ export type EndGiveawayResult =
   | { status: "retry"; reason: string };
 
 /**
- * Ends a giveaway: flushes buffered entries, atomically claims the giveaway,
- * draws winners, announces them and updates the giveaway message.
+ * Ends a giveaway: marks it ended and draws winners in one transaction, then
+ * announces them and updates the giveaway message.
  *
- * Shared by GiveawayTask and `/giveaway end`. Entries are buffered per cluster,
- * so this must run on the cluster that owns the giveaway's guild.
+ * Shared by GiveawayTask and `/giveaway end`. Entries are saved as they come
+ * in and ending waits for entries being saved, so every accepted entry is part
+ * of the draw.
  *
  * Unexpected failures (database, Discord API) are thrown. If drawing fails the
- * claim is released first, so the giveaway stays active and is retried.
+ * giveaway stays active and is retried.
  */
 export class GiveawayEndService {
   constructor(
@@ -75,7 +78,7 @@ export class GiveawayEndService {
     private readonly giveawayService: GiveawayService,
     private readonly giveawayDrawService: GiveawayDrawService,
     private readonly giveawayEntryService: GiveawayEntryService,
-    private readonly giveawayEntryCacheService: GiveawayEntryCacheService,
+    private readonly giveawayEntryCountService: GiveawayEntryCountService,
     private readonly updateEndedMessage: GiveawayEndedMessageUpdater,
     private readonly logger: Logger,
   ) {}
@@ -89,14 +92,6 @@ export class GiveawayEndService {
       guildId: activeGiveaway.guildId,
       channelId: activeGiveaway.channelId,
     };
-
-    // Write buffered entries first so last-second entries can win
-    await this.giveawayEntryCacheService.flush();
-
-    if (this.giveawayEntryCacheService.hasUnflushedEntries(activeGiveaway.id)) {
-      this.logger.warn(logContext, "Giveaway has unflushed entries");
-      return { status: "retry", reason: "entries could not be saved" };
-    }
 
     // Resolve the channel before claiming so transient failures leave the
     // giveaway active to retry
@@ -113,15 +108,15 @@ export class GiveawayEndService {
       return { status: "channelUnavailable", reason: lookup.reason };
     }
 
-    const giveaway = await this.giveawayService.claimGiveawayForEnding(
-      activeGiveaway.id,
-    );
-    if (!giveaway) {
-      this.logger.debug(logContext, "Giveaway already ended elsewhere");
-      return { status: "alreadyEnded" };
-    }
-
     if (lookup.status === "unavailable") {
+      const ended = await this.giveawayService.claimGiveawayForEnding(
+        activeGiveaway.id,
+      );
+      if (!ended) {
+        this.logger.debug(logContext, "Giveaway already ended elsewhere");
+        return { status: "alreadyEnded" };
+      }
+
       this.logger.warn(
         { ...logContext, reason: lookup.reason },
         "Giveaway channel unavailable, ended without drawing winners",
@@ -129,23 +124,21 @@ export class GiveawayEndService {
       return { status: "endedWithoutDraw", reason: lookup.reason };
     }
 
-    let drawResult: DrawResult;
-    try {
-      drawResult = await this.giveawayDrawService.drawWinners(
-        giveaway,
-        false, // Ending ignores allow_repeat_winners
-        giveaway.numWinners,
-      );
-    } catch (err) {
-      await this.releaseClaim(giveaway, logContext);
-      throw err;
+    const endedDraw = await this.giveawayDrawService.endAndDrawWinners(
+      activeGiveaway.id,
+    );
+    if (!endedDraw) {
+      this.logger.debug(logContext, "Giveaway already ended elsewhere");
+      return { status: "alreadyEnded" };
     }
 
-    const { winnerIds, hasInsufficientWinners, reason } = drawResult;
+    const { giveaway, draw } = endedDraw;
+    const { winnerIds, hasInsufficientWinners, reason } = draw;
     const channel = lookup.channel;
 
     // Winners are drawn and saved at this point, so announcement failures are
     // logged but don't undo ending the giveaway
+    let announced = true;
     if (winnerIds.length > 0) {
       try {
         await this.giveawayDrawService.sendWinnersMessage(
@@ -154,8 +147,9 @@ export class GiveawayEndService {
           winnerIds,
         );
       } catch (err) {
+        announced = false;
         this.logger.warn(
-          { ...logContext, err },
+          { ...logContext, err, winnerIds },
           "Failed to announce giveaway winners",
         );
       }
@@ -164,7 +158,7 @@ export class GiveawayEndService {
     await this.updateGiveawayMessage(channel, giveaway, winnerIds);
 
     this.logger.info(
-      { ...logContext, winnerCount: winnerIds.length },
+      { ...logContext, winnerCount: winnerIds.length, announced },
       "Ended giveaway",
     );
 
@@ -174,25 +168,8 @@ export class GiveawayEndService {
       winnerIds,
       hasInsufficientWinners,
       reason,
+      announced,
     };
-  }
-
-  /**
-   * Undo the claim after drawing failed so the giveaway is retried. The draw
-   * error is rethrown by the caller, so a release failure is only logged.
-   */
-  private async releaseClaim(
-    giveaway: Giveaway,
-    logContext: Record<string, string>,
-  ): Promise<void> {
-    try {
-      await this.giveawayService.releaseGiveawayEndingClaim(giveaway.id);
-    } catch (err) {
-      this.logger.error(
-        { ...logContext, err },
-        "Failed to release giveaway claim, giveaway ended without winners",
-      );
-    }
   }
 
   private async getGiveawayChannel(giveaway: Giveaway): Promise<ChannelLookup> {
@@ -239,6 +216,9 @@ export class GiveawayEndService {
     winnerIds: string[],
   ): Promise<void> {
     try {
+      // A late entry count edit would re-enable the enter button
+      await this.giveawayEntryCountService.cancel(giveaway.id);
+
       const entryCount = await this.giveawayEntryService.getEntryCount(
         giveaway.id,
       );

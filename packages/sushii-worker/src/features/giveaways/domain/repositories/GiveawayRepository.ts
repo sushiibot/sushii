@@ -32,7 +32,7 @@ export interface GiveawayRepository {
   ): Promise<Giveaway[]>;
 
   /**
-   * Find all completed giveaways for a guild
+   * Find completed giveaways for a guild, most recently ended first
    */
   findCompletedByGuild(
     guildId: string,
@@ -61,12 +61,12 @@ export interface GiveawayRepository {
   ): Promise<Giveaway | null>;
 
   /**
-   * Undo claimForEnding so the giveaway is retried
+   * Run `fn` in a database transaction. Everything done with the given `tx`
+   * is rolled back if `fn` throws.
    */
-  releaseEndingClaim(
-    giveawayId: string,
-    tx?: NodePgDatabase<typeof schema>,
-  ): Promise<void>;
+  transaction<T>(
+    fn: (tx: NodePgDatabase<typeof schema>) => Promise<T>,
+  ): Promise<T>;
 
   /**
    * Update a giveaway. Returns null if it doesn't exist.

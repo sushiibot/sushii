@@ -4,15 +4,34 @@ import type * as schema from "@/infrastructure/database/schema";
 
 import type { GiveawayEntry } from "../entities/GiveawayEntry";
 
+export type CreateEntryResult = "entered" | "already_entered" | "not_active";
+
+export type DeleteEntryResult = "removed" | "not_entered" | "not_active";
+
+export interface PickedWinners {
+  winnerIds: string[];
+  /** All entries of the giveaway, picked or not. */
+  totalEntries: number;
+}
+
 export interface GiveawayEntryRepository {
   /**
-   * Create giveaway entries in batch, skipping entries that already exist.
-   * Returns the number of entries given.
+   * Save an entry unless the giveaway has ended or was deleted. Ending waits
+   * for entries being saved, so a saved entry is always part of the draw.
    */
-  createBatch(
-    entries: GiveawayEntry[],
-    tx?: NodePgDatabase<typeof schema>,
-  ): Promise<number>;
+  createIfActive(
+    giveawayId: string,
+    userId: string,
+  ): Promise<CreateEntryResult>;
+
+  /**
+   * Delete an entry unless the giveaway has ended, so a drawn winner can't
+   * remove themselves.
+   */
+  deleteIfActive(
+    giveawayId: string,
+    userId: string,
+  ): Promise<DeleteEntryResult>;
 
   /**
    * Find a giveaway entry by giveaway and user ID
@@ -32,30 +51,14 @@ export interface GiveawayEntryRepository {
   ): Promise<number>;
 
   /**
-   * Get random entries for a giveaway
+   * Pick random entries and mark them as picked in one step. Returns fewer
+   * than `count` when there aren't enough entries. Previously picked entries
+   * are skipped unless `allowRepeatWinners` is set.
    */
-  findRandomEntries(
+  pickRandomWinners(
     giveawayId: string,
     count: number,
     allowRepeatWinners: boolean,
     tx?: NodePgDatabase<typeof schema>,
-  ): Promise<GiveawayEntry[]>;
-
-  /**
-   * Mark entries as picked
-   */
-  markAsPicked(
-    giveawayId: string,
-    userIds: string[],
-    tx?: NodePgDatabase<typeof schema>,
-  ): Promise<void>;
-
-  /**
-   * Delete a giveaway entry
-   */
-  delete(
-    giveawayId: string,
-    userId: string,
-    tx?: NodePgDatabase<typeof schema>,
-  ): Promise<void>;
+  ): Promise<PickedWinners>;
 }

@@ -1,6 +1,6 @@
 import { describe, expect, mock, test } from "bun:test";
 import type { ChatInputCommandInteraction } from "discord.js";
-import { MessageFlags } from "discord.js";
+import { ApplicationCommandOptionType, MessageFlags } from "discord.js";
 import pino from "pino";
 
 import type { GiveawayDrawService } from "../../application/GiveawayDrawService";
@@ -29,7 +29,7 @@ function makeGiveaway(isEnded = false): Giveaway {
   });
 }
 
-function makeInteraction() {
+function makeInteraction(giveawayId: string = GIVEAWAY_ID) {
   return {
     reply: mock(async (_options: unknown) => undefined),
     deferReply: mock(async (_options: unknown) => undefined),
@@ -39,7 +39,7 @@ function makeInteraction() {
     channelId: "500",
     options: {
       getSubcommand: () => "end",
-      getString: () => GIVEAWAY_ID,
+      getString: () => giveawayId,
     },
   };
 }
@@ -47,10 +47,10 @@ function makeInteraction() {
 function setup(
   endResult: EndGiveawayResult | ((giveaway: Giveaway) => EndGiveawayResult),
   giveaway: Giveaway = makeGiveaway(),
+  giveawayId: string = GIVEAWAY_ID,
 ) {
-  const giveawayService = {
-    getGiveaway: mock(async () => giveaway),
-  } as unknown as GiveawayService;
+  const getGiveaway = mock(async () => giveaway);
+  const giveawayService = { getGiveaway } as unknown as GiveawayService;
 
   const drawWinners = mock(async () => ({
     winnerIds: ["u1"],
@@ -73,11 +73,12 @@ function setup(
     pino({ level: "silent" }),
   );
 
-  const interaction = makeInteraction();
+  const interaction = makeInteraction(giveawayId);
 
   return {
     command,
     interaction,
+    getGiveaway,
     endGiveaway,
     drawWinners,
     run: () =>
@@ -96,12 +97,13 @@ describe("GiveawayCommand /giveaway end", () => {
       giveaway: g,
       winnerIds: ["u1", "u2", "u3"],
       hasInsufficientWinners: false,
+      announced: true,
     }));
 
     await run();
 
-    // Shared routine flushes entries, claims atomically, draws numWinners and
-    // updates the giveaway message
+    // Shared routine ends and draws atomically and updates the giveaway
+    // message
     expect(endGiveaway).toHaveBeenCalledTimes(1);
     const [giveaway, options] = endGiveaway.mock.calls[0];
     expect(giveaway.id).toBe(GIVEAWAY_ID);
@@ -147,6 +149,7 @@ describe("GiveawayCommand /giveaway end", () => {
       winnerIds: ["u1"],
       hasInsufficientWinners: true,
       reason: "Only 1 entries available, but 3 winners requested",
+      announced: true,
     }));
 
     await run();
@@ -155,6 +158,41 @@ describe("GiveawayCommand /giveaway end", () => {
     expect(text).toContain("Not enough winners found");
     expect(text).toContain("Only 1 entries available");
   });
+
+  test("shows the host the winners when they couldn't be announced", async () => {
+    const { run, interaction } = setup((g) => ({
+      status: "ended",
+      giveaway: g,
+      winnerIds: ["111", "222"],
+      hasInsufficientWinners: false,
+      announced: false,
+    }));
+
+    await run();
+
+    const text = replyText(interaction.editReply.mock.calls[0]?.[0]);
+    expect(text).toContain("couldn't announce them");
+    expect(text).toContain("<@111>, <@222>");
+  });
+
+  test.each(["abc", "1.5", "-1", "99999999999999999999"])(
+    "treats the invalid ID %p as not found without querying",
+    async (giveawayId) => {
+      const { run, interaction, getGiveaway, endGiveaway } = setup(
+        { status: "alreadyEnded" },
+        makeGiveaway(),
+        giveawayId,
+      );
+
+      await run();
+
+      expect(getGiveaway).not.toHaveBeenCalled();
+      expect(endGiveaway).not.toHaveBeenCalled();
+      expect(replyText(interaction.reply.mock.calls[0]?.[0])).toContain(
+        "Giveaway not found",
+      );
+    },
+  );
 
   test.each([
     [
@@ -191,7 +229,13 @@ describe("GiveawayCommand /giveaway end", () => {
 });
 
 describe("GiveawayCommand /giveaway create", () => {
-  function setupCreate(createGiveaway: () => Promise<Giveaway>) {
+  function setupCreate(
+    createGiveaway: () => Promise<Giveaway>,
+    overrides: {
+      strings?: Record<string, string>;
+      integers?: Record<string, number>;
+    } = {},
+  ) {
     const giveawayService = {
       createGiveaway: mock(createGiveaway),
     } as unknown as GiveawayService;
@@ -209,7 +253,15 @@ describe("GiveawayCommand /giveaway create", () => {
       delete: mock(async () => undefined),
     };
 
-    const strings: Record<string, string> = { duration: "1d", prize: "Prize" };
+    const strings: Record<string, string> = {
+      duration: "1d",
+      prize: "Prize",
+      ...overrides.strings,
+    };
+    const integers: Record<string, number> = {
+      winners: 1,
+      ...overrides.integers,
+    };
     const interaction = {
       reply: mock(async (_options: unknown) => undefined),
       inCachedGuild: () => true,
@@ -220,7 +272,7 @@ describe("GiveawayCommand /giveaway create", () => {
       options: {
         getSubcommand: () => "create",
         getString: (name: string) => strings[name] ?? null,
-        getNumber: (name: string) => (name === "winners" ? 1 : null),
+        getInteger: (name: string) => integers[name] ?? null,
         getRole: () => null,
         getBoolean: () => null,
       },
@@ -245,6 +297,66 @@ describe("GiveawayCommand /giveaway create", () => {
     expect(replyText(interaction.reply.mock.calls[0]?.[0])).toContain(
       "Giveaway created!",
     );
+  });
+
+  test.each(["-1h", "0s", "999999999y"])(
+    "rejects the duration %p without posting a giveaway",
+    async (duration) => {
+      const { run, interaction } = setupCreate(async () => makeGiveaway(), {
+        strings: { duration },
+      });
+
+      await run();
+
+      expect(interaction.channel.send).not.toHaveBeenCalled();
+      expect(replyText(interaction.reply.mock.calls[0]?.[0])).toContain(
+        "Invalid duration",
+      );
+    },
+  );
+
+  test("rejects a minimum level above the maximum level", async () => {
+    const { run, interaction } = setupCreate(async () => makeGiveaway(), {
+      integers: { min_level: 10, max_level: 5 },
+    });
+
+    await run();
+
+    expect(interaction.channel.send).not.toHaveBeenCalled();
+    expect(replyText(interaction.reply.mock.calls[0]?.[0])).toContain(
+      "Invalid level requirement",
+    );
+  });
+
+  test("only accepts whole winner counts and levels within limits", () => {
+    const command = new GiveawayCommand(
+      {} as GiveawayService,
+      {} as GiveawayDrawService,
+      {} as GiveawayEndService,
+      pino({ level: "silent" }),
+    ).command;
+
+    interface OptionJson {
+      name: string;
+      type: ApplicationCommandOptionType;
+      options?: OptionJson[];
+    }
+    const subcommands = (command.options ?? []) as OptionJson[];
+    const options = subcommands.flatMap(
+      (subcommand) => subcommand.options ?? [],
+    );
+    const numeric = options.filter((o) =>
+      ["winners", "min_level", "max_level"].includes(o.name),
+    );
+
+    expect(numeric).toHaveLength(4);
+    for (const option of numeric) {
+      expect(option.type).toBe(ApplicationCommandOptionType.Integer);
+      expect(option).toMatchObject({ min_value: expect.any(Number) });
+    }
+    for (const option of numeric.filter((o) => o.name === "winners")) {
+      expect(option).toMatchObject({ min_value: 1, max_value: 100 });
+    }
   });
 
   test("deletes the giveaway message and rethrows when saving fails", async () => {

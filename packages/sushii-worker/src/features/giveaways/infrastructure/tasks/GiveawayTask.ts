@@ -2,11 +2,23 @@ import type { Client } from "discord.js";
 import { ShardClientUtil } from "discord.js";
 
 import type { DeploymentService } from "@/features/deployment/application/DeploymentService";
-import type { GiveawayEndService } from "@/features/giveaways/application/GiveawayEndService";
+import type {
+  EndGiveawayResult,
+  GiveawayEndService,
+} from "@/features/giveaways/application/GiveawayEndService";
 import type { GiveawayService } from "@/features/giveaways/application/GiveawayService";
+import type { Giveaway } from "@/features/giveaways/domain/entities/Giveaway";
+import type {
+  SushiiNotification,
+  SushiiNotificationService,
+} from "@/shared/infrastructure/SushiiNotificationService";
 import { newModuleLogger } from "@/shared/infrastructure/logger";
 import { AbstractBackgroundTask } from "@/shared/infrastructure/tasks/AbstractBackgroundTask";
 
+import {
+  endedWithoutDrawNotification,
+  winnersNotAnnouncedNotification,
+} from "../../presentation/views/GiveawayNotificationView";
 import type { GiveawayMetrics } from "../metrics/GiveawayMetrics";
 
 /**
@@ -14,10 +26,13 @@ import type { GiveawayMetrics } from "../metrics/GiveawayMetrics";
  * giveaway message.
  *
  * Runs on every cluster, and each cluster only ends giveaways for guilds on its
- * own shards. Entries are buffered in a per-cluster GiveawayEntryCacheService,
- * so only the owning cluster can flush them before winners are drawn.
- * GiveawayEndService claims giveaways atomically before drawing, so a giveaway
- * is never drawn twice, even when racing `/giveaway end`.
+ * own shards, so the Discord calls go through the cluster that has the guild
+ * cached. GiveawayEndService marks a giveaway ended and draws its winners in
+ * one transaction, so a giveaway is never drawn twice, even when racing
+ * `/giveaway end` or another deployment.
+ *
+ * No host is waiting for a reply here, so a giveaway that ended without its
+ * winners being posted is reported to the guild's sushii notifications channel.
  */
 export class GiveawayTask extends AbstractBackgroundTask {
   readonly name = "Check for expired giveaways";
@@ -29,6 +44,7 @@ export class GiveawayTask extends AbstractBackgroundTask {
     private readonly giveawayService: GiveawayService,
     private readonly giveawayEndService: GiveawayEndService,
     private readonly giveawayMetrics: GiveawayMetrics,
+    private readonly notifications: SushiiNotificationService,
   ) {
     super(client, deploymentService, newModuleLogger("GiveawayTask"));
   }
@@ -63,6 +79,8 @@ export class GiveawayTask extends AbstractBackgroundTask {
           ) {
             endedCount++;
           }
+
+          await this.notifyIfUnannounced(giveaway, result);
         } catch (err) {
           this.logger.error(
             { err, giveawayId: giveaway.id, guildId: giveaway.guildId },
@@ -78,6 +96,44 @@ export class GiveawayTask extends AbstractBackgroundTask {
     if (this.client.cluster.shardList.includes(0)) {
       const totalActive = await this.giveawayService.countActiveGiveaways();
       this.giveawayMetrics.activeGiveawaysGauge.record(totalActive);
+    }
+  }
+
+  private async notifyIfUnannounced(
+    giveaway: Giveaway,
+    result: EndGiveawayResult,
+  ): Promise<void> {
+    let notification: SushiiNotification | undefined;
+    if (result.status === "ended" && !result.announced) {
+      notification = winnersNotAnnouncedNotification(
+        result.giveaway,
+        result.winnerIds,
+      );
+    } else if (result.status === "endedWithoutDraw") {
+      notification = endedWithoutDrawNotification(giveaway);
+    }
+
+    if (!notification) {
+      return;
+    }
+
+    // Best effort, the giveaway is already ended
+    try {
+      const sent = await this.notifications.notify(
+        giveaway.guildId,
+        notification,
+      );
+      if (!sent) {
+        this.logger.warn(
+          { giveawayId: giveaway.id, guildId: giveaway.guildId },
+          "Giveaway ended unannounced and the guild has no usable notifications channel",
+        );
+      }
+    } catch (err) {
+      this.logger.warn(
+        { err, giveawayId: giveaway.id, guildId: giveaway.guildId },
+        "Failed to notify guild about unannounced giveaway",
+      );
     }
   }
 

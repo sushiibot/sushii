@@ -95,13 +95,6 @@ export class GiveawayService {
     return this.giveawayRepository.claimForEnding(giveawayId);
   }
 
-  /**
-   * Release a claim after ending failed, so the giveaway is retried.
-   */
-  async releaseGiveawayEndingClaim(giveawayId: string): Promise<void> {
-    return this.giveawayRepository.releaseEndingClaim(giveawayId);
-  }
-
   async countActiveGiveaways(): Promise<number> {
     return this.giveawayRepository.countActiveGiveaways();
   }

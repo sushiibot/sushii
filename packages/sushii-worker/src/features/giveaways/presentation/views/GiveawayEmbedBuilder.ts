@@ -6,6 +6,41 @@ import toTimestamp from "@/utils/toTimestamp";
 
 import type { Giveaway } from "../../domain/entities/Giveaway";
 
+const MAX_TITLE_LENGTH = 256;
+/** Leaves room in the 4096 character description for the other lines */
+const MAX_WINNERS_LENGTH = 3000;
+
+function truncate(text: string, maxLength: number): string {
+  return text.length > maxLength ? `${text.slice(0, maxLength - 1)}…` : text;
+}
+
+/**
+ * Winner mentions, cut off with "and N more" when they don't fit in an embed.
+ */
+export function formatWinnerMentions(
+  winnerIds: string[],
+  maxLength: number = MAX_WINNERS_LENGTH,
+): string {
+  const shown: string[] = [];
+  let length = 0;
+
+  for (const id of winnerIds) {
+    const mention = `<@${id}>`;
+    if (length + mention.length + 2 > maxLength) {
+      break;
+    }
+
+    shown.push(mention);
+    length += mention.length + 2;
+  }
+
+  const hidden = winnerIds.length - shown.length;
+
+  return hidden > 0
+    ? `${shown.join(", ")} and ${hidden} more`
+    : shown.join(", ");
+}
+
 export function buildGiveawayEmbed(
   giveaway: Giveaway,
   winnerIds: string[],
@@ -28,7 +63,7 @@ export function buildGiveawayEmbed(
   desc += "\n";
 
   if (winnerIds.length > 0) {
-    const winnersStr = winnerIds.map((id) => `<@${id}>`).join(", ");
+    const winnersStr = formatWinnerMentions(winnerIds);
 
     desc += `**Winner${winnerIds.length > 1 ? "s" : ""}:** ${winnersStr}`;
   } else {
@@ -68,7 +103,7 @@ export function buildGiveawayEmbed(
   }
 
   return new EmbedBuilder()
-    .setTitle(`Giveaway - ${giveaway.prize}`)
+    .setTitle(truncate(`Giveaway - ${giveaway.prize}`, MAX_TITLE_LENGTH))
     .setDescription(desc)
     .addFields({
       name: "Requirements",

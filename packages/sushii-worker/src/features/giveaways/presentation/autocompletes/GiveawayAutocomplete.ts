@@ -48,7 +48,14 @@ export class GiveawayAutocomplete extends AutocompleteHandler {
       ? await this.giveawayService.getCompletedGiveaways(interaction.guildId)
       : await this.giveawayService.getActiveGiveaways(interaction.guildId);
 
+    const query = option.value.trim().toLowerCase();
+
     const choices: APIApplicationCommandOptionChoice[] = giveaways
+      .filter(
+        (giveaway) =>
+          giveaway.id.includes(query) ||
+          giveaway.prize.toLowerCase().includes(query),
+      )
       .slice(0, 25)
       .map((giveaway) => {
         const durStr = getDurationFromNow(dayjs.utc(giveaway.endAt)).humanize();

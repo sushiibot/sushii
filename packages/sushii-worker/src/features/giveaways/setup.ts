@@ -5,12 +5,14 @@ import type { Logger } from "pino";
 import type { DeploymentService } from "@/features/deployment/application/DeploymentService";
 import type { UserLevelRepository } from "@/features/leveling/domain/repositories/UserLevelRepository";
 import type * as schema from "@/infrastructure/database/schema";
+import type { GuildConfigRepository } from "@/shared/domain/repositories/GuildConfigRepository";
+import { SushiiNotificationService } from "@/shared/infrastructure/SushiiNotificationService";
 import type { FullFeatureSetupReturn } from "@/shared/types/FeatureSetup";
 
 import { GiveawayDrawService } from "./application/GiveawayDrawService";
 import { GiveawayEligibilityService } from "./application/GiveawayEligibilityService";
 import { GiveawayEndService } from "./application/GiveawayEndService";
-import { GiveawayEntryCacheService } from "./application/GiveawayEntryCacheService";
+import { GiveawayEntryCountService } from "./application/GiveawayEntryCountService";
 import { GiveawayEntryService } from "./application/GiveawayEntryService";
 // Application services
 import { GiveawayService } from "./application/GiveawayService";
@@ -36,6 +38,7 @@ interface GiveawayDependencies {
 
 interface GiveawayTaskDependencies extends GiveawayDependencies {
   deploymentService: DeploymentService;
+  guildConfigRepository: GuildConfigRepository;
 }
 
 export function createGiveawayServices({
@@ -60,7 +63,7 @@ export function createGiveawayServices({
     logger.child({ module: "giveawayEntryService" }),
   );
 
-  const giveawayEntryCacheService = new GiveawayEntryCacheService(
+  const giveawayEntryCountService = new GiveawayEntryCountService(
     giveawayEntryRepository,
     giveawayRepository,
     async (giveawayMessage, entryCount) => {
@@ -68,7 +71,7 @@ export function createGiveawayServices({
         components: buildGiveawayComponents(entryCount, false),
       });
     },
-    logger.child({ module: "giveawayEntryCacheService" }),
+    logger.child({ module: "giveawayEntryCountService" }),
   );
 
   const giveawayEligibilityService = new GiveawayEligibilityService(
@@ -87,7 +90,7 @@ export function createGiveawayServices({
     giveawayService,
     giveawayDrawService,
     giveawayEntryService,
-    giveawayEntryCacheService,
+    giveawayEntryCountService,
     async (channel, giveaway, winnerIds, entryCount) => {
       await channel.messages.edit(giveaway.id, {
         embeds: [buildGiveawayEmbed(giveaway, winnerIds)],
@@ -105,7 +108,7 @@ export function createGiveawayServices({
     // Services
     giveawayService,
     giveawayEntryService,
-    giveawayEntryCacheService,
+    giveawayEntryCountService,
     giveawayEligibilityService,
     giveawayDrawService,
     giveawayEndService,
@@ -119,7 +122,7 @@ export function createGiveawayCommands(
   const {
     giveawayService,
     giveawayEntryService,
-    giveawayEntryCacheService,
+    giveawayEntryCountService,
     giveawayEligibilityService,
     giveawayDrawService,
     giveawayEndService,
@@ -140,7 +143,7 @@ export function createGiveawayCommands(
     new GiveawayButtonHandler(
       giveawayService,
       giveawayEntryService,
-      giveawayEntryCacheService,
+      giveawayEntryCountService,
       giveawayEligibilityService,
       logger.child({ module: "giveawayButtonHandler" }),
     ),
@@ -168,6 +171,7 @@ export function createGiveawayTasks(
   client: Client,
   deploymentService: DeploymentService,
   giveawayMetrics: GiveawayMetrics,
+  notifications: SushiiNotificationService,
 ) {
   const { giveawayService, giveawayEndService } = services;
 
@@ -178,6 +182,7 @@ export function createGiveawayTasks(
       giveawayService,
       giveawayEndService,
       giveawayMetrics,
+      notifications,
     ),
   ];
 
@@ -192,6 +197,7 @@ export function setupGiveawayFeature({
   logger,
   client,
   deploymentService,
+  guildConfigRepository,
 }: GiveawayTaskDependencies): FullFeatureSetupReturn<
   ReturnType<typeof createGiveawayServices>
 > {
@@ -209,6 +215,11 @@ export function setupGiveawayFeature({
     client,
     deploymentService,
     giveawayMetrics,
+    new SushiiNotificationService(
+      client,
+      guildConfigRepository,
+      logger.child({ module: "giveawayNotifications" }),
+    ),
   );
 
   return {

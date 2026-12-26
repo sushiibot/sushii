@@ -8,6 +8,7 @@ import type {
 } from "@/features/giveaways/application/GiveawayEndService";
 import type { GiveawayService } from "@/features/giveaways/application/GiveawayService";
 import { Giveaway } from "@/features/giveaways/domain/entities/Giveaway";
+import type { SushiiNotificationService } from "@/shared/infrastructure/SushiiNotificationService";
 
 import type { GiveawayMetrics } from "../metrics/GiveawayMetrics";
 import { GiveawayTask } from "./GiveawayTask";
@@ -39,6 +40,7 @@ function setup(
     giveaway,
     winnerIds: ["u1"],
     hasInsufficientWinners: false,
+    announced: true,
   }),
 ) {
   const client = {
@@ -64,15 +66,19 @@ function setup(
     activeGiveawaysGauge: { record: mock(() => undefined) },
   } as unknown as GiveawayMetrics;
 
+  const notify = mock(async (_guildId: string, _notification: unknown) => true);
+  const notifications = { notify } as unknown as SushiiNotificationService;
+
   const task = new GiveawayTask(
     client,
     deploymentService,
     giveawayService,
     endService,
     metrics,
+    notifications,
   );
 
-  return { task, endGiveaway, endedCounterAdd };
+  return { task, endGiveaway, endedCounterAdd, notify };
 }
 
 describe("GiveawayTask", () => {
@@ -129,6 +135,7 @@ describe("GiveawayTask", () => {
           giveaway,
           winnerIds: [],
           hasInsufficientWinners: true,
+          announced: true,
         };
       },
     );
@@ -137,5 +144,69 @@ describe("GiveawayTask", () => {
 
     expect(endGiveaway).toHaveBeenCalledTimes(2);
     expect(endedCounterAdd).toHaveBeenCalledWith(1);
+  });
+
+  test("stays quiet when winners were announced", async () => {
+    const { task, notify } = setup([makeGiveaway("1")]);
+
+    await task.onTick();
+
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  test("tells the guild the winners when they couldn't be announced", async () => {
+    const { task, notify, endedCounterAdd } = setup(
+      [makeGiveaway("1")],
+      async (giveaway) => ({
+        status: "ended",
+        giveaway,
+        winnerIds: ["111", "222"],
+        hasInsufficientWinners: false,
+        announced: false,
+      }),
+    );
+
+    await task.onTick();
+
+    expect(notify).toHaveBeenCalledTimes(1);
+    const [guildId, notification] = notify.mock.calls[0];
+    expect(guildId).toBe(GUILD_SHARD_0);
+    expect(JSON.stringify(notification)).toContain("<@111>, <@222>");
+    expect(endedCounterAdd).toHaveBeenCalledWith(1);
+  });
+
+  test("tells the guild when a giveaway ended without a draw", async () => {
+    const { task, notify } = setup([makeGiveaway("1")], async () => ({
+      status: "endedWithoutDraw",
+      reason: "Missing Access",
+    }));
+
+    await task.onTick();
+
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(notify.mock.calls[0][1])).toContain(
+      "ended without winners",
+    );
+  });
+
+  test("a failing notification doesn't stop other giveaways from ending", async () => {
+    const { task, notify, endGiveaway, endedCounterAdd } = setup(
+      [makeGiveaway("1"), makeGiveaway("2")],
+      async (giveaway) => ({
+        status: "ended",
+        giveaway,
+        winnerIds: ["111"],
+        hasInsufficientWinners: false,
+        announced: false,
+      }),
+    );
+    notify.mockImplementation(async () => {
+      throw new Error("connection lost");
+    });
+
+    await task.onTick();
+
+    expect(endGiveaway).toHaveBeenCalledTimes(2);
+    expect(endedCounterAdd).toHaveBeenCalledWith(2);
   });
 });

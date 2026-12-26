@@ -6,7 +6,6 @@ import {
   expect,
   test,
 } from "bun:test";
-import type { Message } from "discord.js";
 
 import {
   giveawayEntriesInAppPublic,
@@ -130,7 +129,7 @@ describe("Giveaway Workflow Integration", () => {
     // Verify user entry
     expect(guild).toBeDefined();
     expect(member).toBeDefined();
-    expect(entered).toBe(true);
+    expect(entered).toBe("entered");
     const entries = await db
       .select()
       .from(giveawayEntriesInAppPublic)
@@ -380,19 +379,25 @@ describe("Giveaway Workflow Integration", () => {
     // Verify giveaway is not ended initially
     expect(giveaway.isEnded).toBe(false);
 
-    // Draw winners - this should automatically mark the giveaway as ended
-    const drawResult =
-      await giveawayFeature.services.giveawayDrawService.drawWinners(
-        giveaway,
-        false,
+    // Ending marks the giveaway as ended and draws winners together
+    const endedDraw =
+      await giveawayFeature.services.giveawayDrawService.endAndDrawWinners(
+        giveaway.id,
       );
 
     // ==========================================
     // ASSERT: Verify giveaway is marked as ended
     // ==========================================
-    expect(drawResult.winnerIds).toHaveLength(1);
+    expect(endedDraw?.draw.winnerIds).toHaveLength(1);
+    expect(endedDraw?.giveaway.isEnded).toBe(true);
 
-    // BUG: Drawing winners should automatically mark giveaway as ended
+    // Ending again draws nothing
+    expect(
+      await giveawayFeature.services.giveawayDrawService.endAndDrawWinners(
+        giveaway.id,
+      ),
+    ).toBeNull();
+
     // Check the database directly
     const updatedGiveaways = await db
       .select()
@@ -408,93 +413,5 @@ describe("Giveaway Workflow Integration", () => {
         giveawayData.id,
       );
     expect(updatedGiveaway?.isEnded).toBe(true);
-  });
-
-  test("cache integration: button handler should sync with database entries", async () => {
-    const { giveawayFeature, mockDiscord, db } = services;
-
-    // ==========================================
-    // ARRANGE: Setup giveaway and mock button interaction
-    // ==========================================
-    const hostUser = {
-      id: "100000000000000002",
-      username: "host",
-      discriminator: "0001",
-      tag: "host#0001",
-    };
-    const participantUser = {
-      id: "100000000000000003",
-      username: "participant",
-      discriminator: "0002",
-      tag: "participant#0002",
-    };
-    const guildId = "100000000000000000";
-
-    mockDiscord.addUser(hostUser);
-    mockDiscord.addUser(participantUser);
-    mockDiscord.addGuildMember(guildId, hostUser.id);
-    mockDiscord.addGuildMember(guildId, participantUser.id);
-    mockDiscord.addGuild(guildId, "Test Guild");
-
-    const giveawayData = createBasicGiveawayData({
-      hostUserId: hostUser.id,
-      guildId,
-    });
-
-    await giveawayFeature.services.giveawayService.createGiveaway(giveawayData);
-
-    // ==========================================
-    // ACT: Add entry through cache service (simulating button handler)
-    // ==========================================
-    const guild = mockDiscord.client.guilds.cache.get(guildId);
-    if (!guild) {
-      throw new Error("Guild not found");
-    }
-
-    const _member = await guild.members.fetch(participantUser.id);
-
-    // BUG: Cache and database should be synchronized
-    // First add to cache (like button handler does)
-    const mockMessage = {
-      id: giveawayData.id,
-      channel: { id: giveawayData.channelId },
-    } as Message<true>;
-
-    await giveawayFeature.services.giveawayEntryCacheService.addEntryToCache(
-      giveawayData.id,
-      participantUser.id,
-      mockMessage,
-    );
-
-    // ==========================================
-    // ASSERT: Verify cache and database are in sync
-    // ==========================================
-
-    // Check cache shows user as entered
-    const inCache =
-      giveawayFeature.services.giveawayEntryCacheService.isInCache(
-        giveawayData.id,
-        participantUser.id,
-      );
-    expect(inCache).toBe(true);
-
-    // Wait for cache to flush to database (cache flushes after 5 seconds of inactivity)
-    await new Promise((resolve) => setTimeout(resolve, 6000));
-
-    // Database should have the entry after cache flush
-    const dbEntries = await db
-      .select()
-      .from(giveawayEntriesInAppPublic)
-      .execute();
-    expect(dbEntries).toHaveLength(1);
-    expect(dbEntries[0].userId).toBe(BigInt(participantUser.id));
-
-    // Verify entry service also sees the entry
-    const hasEntry =
-      await giveawayFeature.services.giveawayEntryService.hasUserEntered(
-        giveawayData.id,
-        participantUser.id,
-      );
-    expect(hasEntry).toBe(true);
   });
 });

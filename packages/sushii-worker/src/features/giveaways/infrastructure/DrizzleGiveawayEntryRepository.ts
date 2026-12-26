@@ -2,47 +2,68 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 
 import * as schema from "@/infrastructure/database/schema";
+import dayjs from "@/shared/domain/dayjs";
 
 import type { GiveawayEntryData } from "../domain/entities/GiveawayEntry";
 import { GiveawayEntry } from "../domain/entities/GiveawayEntry";
-import type { GiveawayEntryRepository } from "../domain/repositories/GiveawayEntryRepository";
+import type {
+  CreateEntryResult,
+  DeleteEntryResult,
+  GiveawayEntryRepository,
+  PickedWinners,
+} from "../domain/repositories/GiveawayEntryRepository";
+
+const entries = schema.giveawayEntriesInAppPublic;
+const giveaways = schema.giveawaysInAppPublic;
 
 export class DrizzleGiveawayEntryRepository implements GiveawayEntryRepository {
   constructor(private readonly db: NodePgDatabase<typeof schema>) {}
 
-  async createBatch(
-    entries: GiveawayEntry[],
-    tx?: NodePgDatabase<typeof schema>,
-  ): Promise<number> {
-    if (entries.length === 0) {
-      return 0;
-    }
+  async createIfActive(
+    giveawayId: string,
+    userId: string,
+  ): Promise<CreateEntryResult> {
+    return this.db.transaction(async (tx) => {
+      if (!(await this.lockActiveGiveaway(tx, giveawayId))) {
+        return "not_active";
+      }
 
-    const database = tx ?? this.db;
+      const inserted = await tx
+        .insert(entries)
+        .values({
+          giveawayId: BigInt(giveawayId),
+          userId: BigInt(userId),
+          createdAt: new Date().toISOString(),
+          isPicked: false,
+        })
+        .onConflictDoNothing({ target: [entries.giveawayId, entries.userId] })
+        .returning({ userId: entries.userId });
 
-    const values = entries.map((entry) => {
-      const data = entry.toData();
-      return {
-        giveawayId: BigInt(data.giveawayId),
-        userId: BigInt(data.userId),
-        createdAt: data.createdAt.toISOString(),
-        isPicked: data.isPicked,
-      };
+      return inserted.length > 0 ? "entered" : "already_entered";
     });
+  }
 
-    await database
-      .insert(schema.giveawayEntriesInAppPublic)
-      .values(values)
-      .onConflictDoNothing({
-        target: [
-          schema.giveawayEntriesInAppPublic.giveawayId,
-          schema.giveawayEntriesInAppPublic.userId,
-        ],
-      });
+  async deleteIfActive(
+    giveawayId: string,
+    userId: string,
+  ): Promise<DeleteEntryResult> {
+    return this.db.transaction(async (tx) => {
+      if (!(await this.lockActiveGiveaway(tx, giveawayId))) {
+        return "not_active";
+      }
 
-    // Drizzle doesn't return row count from onConflict, so we return the input count
-    // This is consistent with the original behavior
-    return entries.length;
+      const deleted = await tx
+        .delete(entries)
+        .where(
+          and(
+            eq(entries.giveawayId, BigInt(giveawayId)),
+            eq(entries.userId, BigInt(userId)),
+          ),
+        )
+        .returning({ userId: entries.userId });
+
+      return deleted.length > 0 ? "removed" : "not_entered";
+    });
   }
 
   async findByGiveawayAndUser(
@@ -54,11 +75,11 @@ export class DrizzleGiveawayEntryRepository implements GiveawayEntryRepository {
 
     const [row] = await database
       .select()
-      .from(schema.giveawayEntriesInAppPublic)
+      .from(entries)
       .where(
         and(
-          eq(schema.giveawayEntriesInAppPublic.giveawayId, BigInt(giveawayId)),
-          eq(schema.giveawayEntriesInAppPublic.userId, BigInt(userId)),
+          eq(entries.giveawayId, BigInt(giveawayId)),
+          eq(entries.userId, BigInt(userId)),
         ),
       )
       .limit(1);
@@ -74,95 +95,84 @@ export class DrizzleGiveawayEntryRepository implements GiveawayEntryRepository {
 
     const result = await database
       .select({ count: sql<number>`count(*)` })
-      .from(schema.giveawayEntriesInAppPublic)
-      .where(
-        eq(schema.giveawayEntriesInAppPublic.giveawayId, BigInt(giveawayId)),
-      );
+      .from(entries)
+      .where(eq(entries.giveawayId, BigInt(giveawayId)));
 
     // node-postgres returns bigint count(*) as a string
     return Number(result[0]?.count ?? 0);
   }
 
-  async findRandomEntries(
+  async pickRandomWinners(
     giveawayId: string,
     count: number,
     allowRepeatWinners: boolean,
     tx?: NodePgDatabase<typeof schema>,
-  ): Promise<GiveawayEntry[]> {
-    const database = tx ?? this.db;
-
-    const baseCondition = eq(
-      schema.giveawayEntriesInAppPublic.giveawayId,
-      BigInt(giveawayId),
-    );
-
-    // If not allowing repeat winners, filter out already picked entries
-    const condition = allowRepeatWinners
-      ? baseCondition
-      : and(
-          baseCondition,
-          eq(schema.giveawayEntriesInAppPublic.isPicked, false),
-        );
-
-    const result = await database
-      .select()
-      .from(schema.giveawayEntriesInAppPublic)
-      .where(condition)
-      .orderBy(sql`RANDOM()`)
-      .limit(count);
-
-    return result.map((row) => this.mapToEntity(row));
-  }
-
-  async markAsPicked(
-    giveawayId: string,
-    userIds: string[],
-    tx?: NodePgDatabase<typeof schema>,
-  ): Promise<void> {
-    if (userIds.length === 0) {
-      return;
+  ): Promise<PickedWinners> {
+    if (!tx) {
+      return this.db.transaction((innerTx) =>
+        this.pickRandomWinners(giveawayId, count, allowRepeatWinners, innerTx),
+      );
     }
 
-    const database = tx ?? this.db;
+    const ofGiveaway = eq(entries.giveawayId, BigInt(giveawayId));
 
-    await database
-      .update(schema.giveawayEntriesInAppPublic)
-      .set({ isPicked: true })
-      .where(
-        and(
-          eq(schema.giveawayEntriesInAppPublic.giveawayId, BigInt(giveawayId)),
-          inArray(
-            schema.giveawayEntriesInAppPublic.userId,
-            userIds.map((id) => BigInt(id)),
-          ),
-        ),
-      );
+    // Drizzle drops a negative limit, which would pick every entry
+    const limit = Number.isFinite(count) ? Math.floor(count) : 0;
+    let winnerIds: string[] = [];
+
+    if (limit > 0) {
+      // Row locks make concurrent draws skip each other's winners
+      const candidates = tx
+        .select({ userId: entries.userId })
+        .from(entries)
+        .where(
+          allowRepeatWinners
+            ? ofGiveaway
+            : and(ofGiveaway, eq(entries.isPicked, false)),
+        )
+        .orderBy(sql`random()`)
+        .limit(limit)
+        .for("update");
+
+      const picked = await tx
+        .update(entries)
+        .set({ isPicked: true })
+        .where(and(ofGiveaway, inArray(entries.userId, candidates)))
+        .returning({ userId: entries.userId });
+
+      winnerIds = picked.map((row) => row.userId.toString());
+    }
+
+    const totalEntries = await this.countByGiveaway(giveawayId, tx);
+
+    return { winnerIds, totalEntries };
   }
 
-  async delete(
+  /**
+   * Share-locks the giveaway row while it is active. Ending the giveaway
+   * updates that row, so it waits until this transaction commits.
+   */
+  private async lockActiveGiveaway(
+    tx: NodePgDatabase<typeof schema>,
     giveawayId: string,
-    userId: string,
-    tx?: NodePgDatabase<typeof schema>,
-  ): Promise<void> {
-    const database = tx ?? this.db;
-
-    await database
-      .delete(schema.giveawayEntriesInAppPublic)
+  ): Promise<boolean> {
+    const [giveaway] = await tx
+      .select({ id: giveaways.id })
+      .from(giveaways)
       .where(
-        and(
-          eq(schema.giveawayEntriesInAppPublic.giveawayId, BigInt(giveawayId)),
-          eq(schema.giveawayEntriesInAppPublic.userId, BigInt(userId)),
-        ),
-      );
+        and(eq(giveaways.id, BigInt(giveawayId)), eq(giveaways.isEnded, false)),
+      )
+      .for("share");
+
+    return giveaway !== undefined;
   }
 
-  private mapToEntity(
-    row: typeof schema.giveawayEntriesInAppPublic.$inferSelect,
-  ): GiveawayEntry {
+  private mapToEntity(row: typeof entries.$inferSelect): GiveawayEntry {
     const data: GiveawayEntryData = {
       giveawayId: row.giveawayId.toString(),
       userId: row.userId.toString(),
-      createdAt: new Date(row.createdAt),
+      // Stored without a time zone, always UTC
+      createdAt: dayjs.utc(row.createdAt).toDate(),
       isPicked: row.isPicked,
     };
 

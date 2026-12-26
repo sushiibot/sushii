@@ -4,10 +4,14 @@ import { ChannelType, DiscordAPIError, RESTJSONErrorCodes } from "discord.js";
 import pino from "pino";
 
 import { Giveaway } from "../domain/entities/Giveaway";
-import type { DrawResult, GiveawayDrawService } from "./GiveawayDrawService";
+import type {
+  DrawResult,
+  EndedDraw,
+  GiveawayDrawService,
+} from "./GiveawayDrawService";
 import type { EndGiveawayOptions } from "./GiveawayEndService";
 import { GiveawayEndService } from "./GiveawayEndService";
-import type { GiveawayEntryCacheService } from "./GiveawayEntryCacheService";
+import type { GiveawayEntryCountService } from "./GiveawayEntryCountService";
 import type { GiveawayEntryService } from "./GiveawayEntryService";
 import type { GiveawayService } from "./GiveawayService";
 
@@ -49,14 +53,17 @@ function discordError(code: number, status: number): DiscordAPIError {
   );
 }
 
+function endedGiveaway(id: string): Giveaway {
+  return Giveaway.fromData({ ...makeGiveaway(id).toData(), isEnded: true });
+}
+
 interface SetupOptions {
   channel?: unknown;
   fetchChannel?: (id: string) => Promise<unknown>;
   guilds?: [string, { available: boolean }][];
   claim?: (id: string) => Promise<Giveaway | null>;
-  release?: (id: string) => Promise<void>;
-  drawWinners?: () => Promise<DrawResult>;
-  hasUnflushedEntries?: (id: string) => boolean;
+  endAndDraw?: (id: string) => Promise<EndedDraw | null>;
+  draw?: DrawResult;
 }
 
 function setup(options: SetupOptions = {}) {
@@ -82,35 +89,31 @@ function setup(options: SetupOptions = {}) {
     options.claim ??
       (async (id: string) => {
         calls.push(`claim:${id}`);
-        return Giveaway.fromData({
-          ...makeGiveaway(id).toData(),
-          isEnded: true,
-        });
-      }),
-  );
-  const releaseGiveawayEndingClaim = mock(
-    options.release ??
-      (async (id: string) => {
-        calls.push(`release:${id}`);
+        return endedGiveaway(id);
       }),
   );
   const giveawayService = {
     claimGiveawayForEnding,
-    releaseGiveawayEndingClaim,
   } as unknown as GiveawayService;
 
-  const drawWinners = mock(
-    options.drawWinners ??
-      (async () => {
-        calls.push("draw");
-        return { winnerIds: ["u1", "u2"], hasInsufficientWinners: false };
+  const endAndDrawWinners = mock(
+    options.endAndDraw ??
+      (async (id: string) => {
+        calls.push(`endAndDraw:${id}`);
+        return {
+          giveaway: endedGiveaway(id),
+          draw: options.draw ?? {
+            winnerIds: ["u1", "u2"],
+            hasInsufficientWinners: false,
+          },
+        };
       }),
   );
   const sendWinnersMessage = mock(async (_channel: unknown) => {
     calls.push("sendWinners");
   });
   const drawService = {
-    drawWinners,
+    endAndDrawWinners,
     sendWinnersMessage,
   } as unknown as GiveawayDrawService;
 
@@ -118,13 +121,10 @@ function setup(options: SetupOptions = {}) {
     getEntryCount: mock(async () => 5),
   } as unknown as GiveawayEntryService;
 
-  const flush = mock(async () => {
-    calls.push("flush");
+  const cancel = mock(async (id: string) => {
+    calls.push(`cancelCountUpdate:${id}`);
   });
-  const entryCacheService = {
-    flush,
-    hasUnflushedEntries: mock(options.hasUnflushedEntries ?? (() => false)),
-  } as unknown as GiveawayEntryCacheService;
+  const entryCountService = { cancel } as unknown as GiveawayEntryCountService;
 
   const updateEndedMessage = mock(
     async (
@@ -142,7 +142,7 @@ function setup(options: SetupOptions = {}) {
     giveawayService,
     drawService,
     entryService,
-    entryCacheService,
+    entryCountService,
     updateEndedMessage,
     pino({ level: "silent" }),
   );
@@ -153,10 +153,8 @@ function setup(options: SetupOptions = {}) {
     client,
     channel,
     claimGiveawayForEnding,
-    releaseGiveawayEndingClaim,
-    drawWinners,
+    endAndDrawWinners,
     sendWinnersMessage,
-    flush,
     updateEndedMessage,
   };
 }
@@ -169,31 +167,23 @@ const KEEP_IF_UNAVAILABLE: EndGiveawayOptions = {
 };
 
 describe("GiveawayEndService", () => {
-  test("flushes, claims, draws all winners, announces and updates the message", async () => {
-    const { service, calls, channel, drawWinners, updateEndedMessage } =
-      setup();
+  test("ends and draws, announces, then updates the message", async () => {
+    const { service, calls, channel, updateEndedMessage } = setup();
 
     const result = await service.endGiveaway(
       makeGiveaway("1", 3),
       END_IF_UNAVAILABLE,
     );
 
-    expect(result.status).toBe("ended");
+    expect(result).toMatchObject({ status: "ended", announced: true });
+    // A pending entry count edit is cancelled before the ended message edit
     expect(calls).toEqual([
-      "flush",
       "fetchChannel",
-      "claim:1",
-      "draw",
+      "endAndDraw:1",
       "sendWinners",
+      "cancelCountUpdate:1",
       "updateMessage",
     ]);
-
-    // Draws from the claimed giveaway, so it isn't marked ended again
-    const [drawnGiveaway, allowRepeat, count] = drawWinners.mock
-      .calls[0] as unknown as [Giveaway, boolean, number];
-    expect(drawnGiveaway.isEnded).toBe(true);
-    expect(allowRepeat).toBe(false);
-    expect(count).toBe(3);
 
     const [updatedChannel, updatedGiveaway, winnerIds, entryCount] =
       updateEndedMessage.mock.calls[0];
@@ -207,33 +197,19 @@ describe("GiveawayEndService", () => {
     ["thread", ChannelType.PublicThread],
     ["announcement channel", ChannelType.GuildAnnouncement],
   ])("ends giveaways in a %s", async (_name, type) => {
-    const { service, drawWinners, sendWinnersMessage } = setup({
+    const { service, endAndDrawWinners, sendWinnersMessage } = setup({
       channel: makeChannel(type),
     });
 
     await service.endGiveaway(makeGiveaway(), END_IF_UNAVAILABLE);
 
-    expect(drawWinners).toHaveBeenCalledTimes(1);
+    expect(endAndDrawWinners).toHaveBeenCalledTimes(1);
     expect(sendWinnersMessage).toHaveBeenCalledTimes(1);
   });
 
-  test("waits for entries that couldn't be flushed", async () => {
-    const { service, claimGiveawayForEnding } = setup({
-      hasUnflushedEntries: () => true,
-    });
-
-    const result = await service.endGiveaway(
-      makeGiveaway(),
-      END_IF_UNAVAILABLE,
-    );
-
-    expect(result.status).toBe("retry");
-    expect(claimGiveawayForEnding).not.toHaveBeenCalled();
-  });
-
   test("does not draw when the giveaway was already ended elsewhere", async () => {
-    const { service, drawWinners, updateEndedMessage } = setup({
-      claim: async () => null,
+    const { service, sendWinnersMessage, updateEndedMessage } = setup({
+      endAndDraw: async () => null,
     });
 
     const result = await service.endGiveaway(
@@ -242,13 +218,13 @@ describe("GiveawayEndService", () => {
     );
 
     expect(result.status).toBe("alreadyEnded");
-    expect(drawWinners).not.toHaveBeenCalled();
+    expect(sendWinnersMessage).not.toHaveBeenCalled();
     expect(updateEndedMessage).not.toHaveBeenCalled();
   });
 
-  test("throws when claiming fails", async () => {
-    const { service, drawWinners } = setup({
-      claim: async () => {
+  test("throws without announcing when ending and drawing fails", async () => {
+    const { service, sendWinnersMessage, updateEndedMessage } = setup({
+      endAndDraw: async () => {
         throw new Error("connection lost");
       },
     });
@@ -256,11 +232,12 @@ describe("GiveawayEndService", () => {
     await expect(
       service.endGiveaway(makeGiveaway(), END_IF_UNAVAILABLE),
     ).rejects.toThrow("connection lost");
-    expect(drawWinners).not.toHaveBeenCalled();
+    expect(sendWinnersMessage).not.toHaveBeenCalled();
+    expect(updateEndedMessage).not.toHaveBeenCalled();
   });
 
   test("throws without claiming on a transient channel fetch error", async () => {
-    const { service, claimGiveawayForEnding } = setup({
+    const { service, claimGiveawayForEnding, endAndDrawWinners } = setup({
       fetchChannel: async () => {
         throw discordError(0, 500);
       },
@@ -270,6 +247,7 @@ describe("GiveawayEndService", () => {
       service.endGiveaway(makeGiveaway(), END_IF_UNAVAILABLE),
     ).rejects.toThrow("Failed to fetch giveaway channel");
     expect(claimGiveawayForEnding).not.toHaveBeenCalled();
+    expect(endAndDrawWinners).not.toHaveBeenCalled();
   });
 
   test.each([
@@ -278,7 +256,7 @@ describe("GiveawayEndService", () => {
   ])(
     "ends without drawing when the channel is gone (%s)",
     async (_name, code, status) => {
-      const { service, claimGiveawayForEnding, drawWinners } = setup({
+      const { service, claimGiveawayForEnding, endAndDrawWinners } = setup({
         fetchChannel: async () => {
           throw discordError(code, status);
         },
@@ -291,7 +269,7 @@ describe("GiveawayEndService", () => {
 
       expect(result.status).toBe("endedWithoutDraw");
       expect(claimGiveawayForEnding).toHaveBeenCalledTimes(1);
-      expect(drawWinners).not.toHaveBeenCalled();
+      expect(endAndDrawWinners).not.toHaveBeenCalled();
     },
   );
 
@@ -312,9 +290,10 @@ describe("GiveawayEndService", () => {
   });
 
   test("ends without drawing when the bot is no longer in the guild", async () => {
-    const { service, client, claimGiveawayForEnding, drawWinners } = setup({
-      guilds: [],
-    });
+    const { service, client, claimGiveawayForEnding, endAndDrawWinners } =
+      setup({
+        guilds: [],
+      });
 
     const result = await service.endGiveaway(
       makeGiveaway(),
@@ -324,11 +303,11 @@ describe("GiveawayEndService", () => {
     expect(result.status).toBe("endedWithoutDraw");
     expect(client.channels.fetch).not.toHaveBeenCalled();
     expect(claimGiveawayForEnding).toHaveBeenCalledTimes(1);
-    expect(drawWinners).not.toHaveBeenCalled();
+    expect(endAndDrawWinners).not.toHaveBeenCalled();
   });
 
   test("retries later when the guild is unavailable", async () => {
-    const { service, claimGiveawayForEnding } = setup({
+    const { service, claimGiveawayForEnding, endAndDrawWinners } = setup({
       guilds: [[GUILD_ID, { available: false }]],
     });
 
@@ -339,38 +318,7 @@ describe("GiveawayEndService", () => {
 
     expect(result.status).toBe("retry");
     expect(claimGiveawayForEnding).not.toHaveBeenCalled();
-  });
-
-  test("releases the claim and rethrows when drawing fails so it can be retried", async () => {
-    const { service, calls, sendWinnersMessage, updateEndedMessage } = setup({
-      drawWinners: async () => {
-        throw new Error("connection lost");
-      },
-    });
-
-    await expect(
-      service.endGiveaway(makeGiveaway(), END_IF_UNAVAILABLE),
-    ).rejects.toThrow("connection lost");
-
-    expect(calls).toContain("release:1");
-    expect(sendWinnersMessage).not.toHaveBeenCalled();
-    expect(updateEndedMessage).not.toHaveBeenCalled();
-  });
-
-  test("rethrows the draw error when releasing the claim also fails", async () => {
-    const { service, releaseGiveawayEndingClaim } = setup({
-      drawWinners: async () => {
-        throw new Error("draw failed");
-      },
-      release: async () => {
-        throw new Error("release failed");
-      },
-    });
-
-    await expect(
-      service.endGiveaway(makeGiveaway(), END_IF_UNAVAILABLE),
-    ).rejects.toThrow("draw failed");
-    expect(releaseGiveawayEndingClaim).toHaveBeenCalledTimes(1);
+    expect(endAndDrawWinners).not.toHaveBeenCalled();
   });
 
   test("still ends and updates the message when announcing winners fails", async () => {
@@ -384,17 +332,21 @@ describe("GiveawayEndService", () => {
       END_IF_UNAVAILABLE,
     );
 
-    expect(result.status).toBe("ended");
+    expect(result).toMatchObject({
+      status: "ended",
+      winnerIds: ["u1", "u2"],
+      announced: false,
+    });
     expect(updateEndedMessage).toHaveBeenCalledTimes(1);
   });
 
   test("still updates the message when there are no entries", async () => {
     const { service, sendWinnersMessage, updateEndedMessage } = setup({
-      drawWinners: async () => ({
+      draw: {
         winnerIds: [],
         hasInsufficientWinners: true,
         reason: "No eligible entries found",
-      }),
+      },
     });
 
     const result = await service.endGiveaway(

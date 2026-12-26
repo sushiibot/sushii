@@ -31,7 +31,10 @@ import type { GiveawayService } from "../../application/GiveawayService";
 import type { GiveawayData } from "../../domain/entities/Giveaway";
 import { Giveaway } from "../../domain/entities/Giveaway";
 import { buildGiveawayComponents } from "../views/GiveawayComponentBuilder";
-import { buildGiveawayEmbed } from "../views/GiveawayEmbedBuilder";
+import {
+  buildGiveawayEmbed,
+  formatWinnerMentions,
+} from "../views/GiveawayEmbedBuilder";
 
 enum GiveawayOption {
   GiveawayID = "giveaway_id",
@@ -52,6 +55,22 @@ const MISSING_CHANNEL_ERROR_CODES = new Set<number | string>([
   RESTJSONErrorCodes.UnknownChannel,
   RESTJSONErrorCodes.MissingAccess,
 ]);
+
+const MAX_WINNERS = 100;
+const MAX_PRIZE_LENGTH = 256;
+const MAX_LIST_PRIZE_LENGTH = 100;
+const MAX_EMBED_DESCRIPTION_LENGTH = 4096;
+
+/** Largest ID the database's bigint column can hold */
+const MAX_GIVEAWAY_ID = 9223372036854775807n;
+
+/**
+ * Giveaway IDs are typed by hand when the autocomplete isn't used, so they
+ * may be anything.
+ */
+function isGiveawayId(value: string): boolean {
+  return /^\d{1,19}$/.test(value) && BigInt(value) <= MAX_GIVEAWAY_ID;
+}
 
 enum GiveawaySubcommand {
   Create = "create",
@@ -78,16 +97,19 @@ export class GiveawayCommand extends SlashCommandHandler {
             .setDescription("How long before winners are picked?")
             .setRequired(true),
         )
-        .addNumberOption((o) =>
+        .addIntegerOption((o) =>
           o
             .setName(GiveawayOption.Winners)
             .setDescription("How people can win?")
+            .setMinValue(1)
+            .setMaxValue(MAX_WINNERS)
             .setRequired(true),
         )
         .addStringOption((o) =>
           o
             .setName(GiveawayOption.Prize)
             .setDescription("What do winners win?")
+            .setMaxLength(MAX_PRIZE_LENGTH)
             .setRequired(true),
         )
         .addRoleOption((o) =>
@@ -96,14 +118,14 @@ export class GiveawayCommand extends SlashCommandHandler {
             .setDescription("Role required to enter.")
             .setRequired(false),
         )
-        .addNumberOption((o) =>
+        .addIntegerOption((o) =>
           o
             .setName(GiveawayOption.RequiredMinLevel)
             .setDescription("Minimum level required to enter.")
             .setMinValue(1)
             .setRequired(false),
         )
-        .addNumberOption((o) =>
+        .addIntegerOption((o) =>
           o
             .setName(GiveawayOption.RequiredMaxLevel)
             .setDescription("Maximum level required to enter.")
@@ -159,10 +181,12 @@ export class GiveawayCommand extends SlashCommandHandler {
             .setAutocomplete(true)
             .setRequired(true),
         )
-        .addNumberOption((o) =>
+        .addIntegerOption((o) =>
           o
             .setName(GiveawayOption.Winners)
             .setDescription("How many new winners to pick? (default: 1)")
+            .setMinValue(1)
+            .setMaxValue(MAX_WINNERS)
             .setRequired(false),
         )
         .addBooleanOption((o) =>
@@ -220,7 +244,10 @@ export class GiveawayCommand extends SlashCommandHandler {
       true,
     );
     const duration = parseDuration(durationStr);
-    if (!duration) {
+    const startAt = dayjs.utc();
+    const endAt = duration ? startAt.add(duration) : null;
+    // Negative durations parse fine, and huge ones overflow the date
+    if (!endAt || !endAt.isValid() || !endAt.isAfter(startAt)) {
       await interaction.reply(
         getErrorMessage(
           "Invalid duration",
@@ -230,20 +257,37 @@ export class GiveawayCommand extends SlashCommandHandler {
       return;
     }
 
-    const winners = interaction.options.getNumber(GiveawayOption.Winners, true);
+    const winners = interaction.options.getInteger(
+      GiveawayOption.Winners,
+      true,
+    );
     const prize = interaction.options.getString(GiveawayOption.Prize, true);
     const requiredRole = interaction.options.getRole(
       GiveawayOption.RequiredRole,
     );
-    const requiredMinLevel = interaction.options.getNumber(
+    const requiredMinLevel = interaction.options.getInteger(
       GiveawayOption.RequiredMinLevel,
     );
-    const requiredMaxLevel = interaction.options.getNumber(
+    const requiredMaxLevel = interaction.options.getInteger(
       GiveawayOption.RequiredMaxLevel,
     );
     const boosterStatus = interaction.options.getBoolean(
       GiveawayOption.BoosterStatus,
     );
+
+    if (
+      requiredMinLevel !== null &&
+      requiredMaxLevel !== null &&
+      requiredMinLevel > requiredMaxLevel
+    ) {
+      await interaction.reply(
+        getErrorMessage(
+          "Invalid level requirement",
+          "The minimum level can't be higher than the maximum level, no one could enter.",
+        ),
+      );
+      return;
+    }
 
     if (!interaction.channel) {
       throw new Error("No channel");
@@ -260,8 +304,8 @@ export class GiveawayCommand extends SlashCommandHandler {
       requiredMinLevel: requiredMinLevel ?? undefined,
       requiredMaxLevel: requiredMaxLevel ?? undefined,
       requiredBoosting: boosterStatus ?? undefined,
-      startAt: dayjs.utc().toDate(),
-      endAt: dayjs.utc().add(duration).toDate(),
+      startAt: startAt.toDate(),
+      endAt: endAt.toDate(),
       isEnded: false,
     };
 
@@ -364,11 +408,22 @@ export class GiveawayCommand extends SlashCommandHandler {
         interaction.guildId,
       );
 
-      desc += `**ID:** [\`${giveaway.id}\`](${giveawayUrl})\n`;
-      desc += `╰ Ending: ${relTs} ~ ${fullTs}\n`;
-      desc += `╰ Prize: ${giveaway.prize}\n`;
-      desc += `╰ Winners: ${giveaway.numWinners}\n`;
-      desc += `╰ Host: <@${giveaway.hostUserId}>\n`;
+      const prize =
+        giveaway.prize.length > MAX_LIST_PRIZE_LENGTH
+          ? `${giveaway.prize.slice(0, MAX_LIST_PRIZE_LENGTH - 1)}…`
+          : giveaway.prize;
+
+      let entry = `**ID:** [\`${giveaway.id}\`](${giveawayUrl})\n`;
+      entry += `╰ Ending: ${relTs} ~ ${fullTs}\n`;
+      entry += `╰ Prize: ${prize}\n`;
+      entry += `╰ Winners: ${giveaway.numWinners}\n`;
+      entry += `╰ Host: <@${giveaway.hostUserId}>\n`;
+
+      if (desc.length + entry.length > MAX_EMBED_DESCRIPTION_LENGTH) {
+        break;
+      }
+
+      desc += entry;
     }
 
     const embed = new EmbedBuilder()
@@ -384,15 +439,17 @@ export class GiveawayCommand extends SlashCommandHandler {
   private async deleteGiveaway(
     interaction: ChatInputCommandInteraction<"cached">,
   ): Promise<void> {
-    const giveawayId = interaction.options.getString(GiveawayOption.GiveawayID);
-    if (!giveawayId) {
-      throw new Error("No giveaway ID");
-    }
-
-    const deletedGiveaway = await this.giveawayService.deleteGiveaway(
-      interaction.guildId,
-      giveawayId,
+    const giveawayId = interaction.options.getString(
+      GiveawayOption.GiveawayID,
+      true,
     );
+
+    const deletedGiveaway = isGiveawayId(giveawayId)
+      ? await this.giveawayService.deleteGiveaway(
+          interaction.guildId,
+          giveawayId,
+        )
+      : null;
 
     if (!deletedGiveaway) {
       await interaction.reply(
@@ -404,7 +461,16 @@ export class GiveawayCommand extends SlashCommandHandler {
       return;
     }
 
-    // Best effort, the giveaway is already deleted
+    await interaction.reply({
+      embeds: [
+        new EmbedBuilder()
+          .setTitle("Giveaway deleted!")
+          .setColor(Color.Success)
+          .toJSON(),
+      ],
+    });
+
+    // Best effort and after replying, the giveaway is already deleted
     try {
       const channel = await this.getGiveawayChannel(
         interaction,
@@ -419,15 +485,6 @@ export class GiveawayCommand extends SlashCommandHandler {
         "Failed to delete giveaway message",
       );
     }
-
-    await interaction.reply({
-      embeds: [
-        new EmbedBuilder()
-          .setTitle("Giveaway deleted!")
-          .setColor(Color.Success)
-          .toJSON(),
-      ],
-    });
   }
 
   private async endGiveaway(
@@ -438,10 +495,9 @@ export class GiveawayCommand extends SlashCommandHandler {
       true,
     );
 
-    const giveaway = await this.giveawayService.getGiveaway(
-      interaction.guildId,
-      giveawayId,
-    );
+    const giveaway = isGiveawayId(giveawayId)
+      ? await this.giveawayService.getGiveaway(interaction.guildId, giveawayId)
+      : null;
 
     if (!giveaway) {
       await interaction.reply(
@@ -515,7 +571,14 @@ export class GiveawayCommand extends SlashCommandHandler {
         break;
     }
 
-    const { hasInsufficientWinners, reason } = endResult;
+    const { hasInsufficientWinners, reason, winnerIds, announced } = endResult;
+
+    if (!announced) {
+      await interaction.editReply({
+        embeds: [this.buildAnnouncementFailedEmbed(giveaway, winnerIds)],
+      });
+      return;
+    }
 
     if (hasInsufficientWinners && reason) {
       const embed = new EmbedBuilder()
@@ -545,15 +608,14 @@ export class GiveawayCommand extends SlashCommandHandler {
       GiveawayOption.GiveawayID,
       true,
     );
-    const winnerCount = interaction.options.getNumber(GiveawayOption.Winners);
+    const winnerCount = interaction.options.getInteger(GiveawayOption.Winners);
     const allowRepeatWinners = interaction.options.getBoolean(
       GiveawayOption.AllowRepeatWinners,
     );
 
-    const giveaway = await this.giveawayService.getGiveaway(
-      interaction.guildId,
-      giveawayId,
-    );
+    const giveaway = isGiveawayId(giveawayId)
+      ? await this.giveawayService.getGiveaway(interaction.guildId, giveawayId)
+      : null;
 
     if (!giveaway) {
       await interaction.reply(
@@ -589,15 +651,19 @@ export class GiveawayCommand extends SlashCommandHandler {
       return;
     }
 
+    // defer: posts the winners announcement in the giveaway channel before replying
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+
     const { winnerIds, hasInsufficientWinners, reason } =
       await this.giveawayDrawService.drawWinners(
         giveaway,
-        allowRepeatWinners || false,
-        winnerCount || 1,
+        allowRepeatWinners ?? false,
+        winnerCount ?? 1,
       );
 
     // Winners are already saved, so an announcement failure doesn't fail the
     // reroll
+    let announced = true;
     if (winnerIds.length > 0) {
       try {
         await this.giveawayDrawService.sendWinnersMessage(
@@ -606,11 +672,19 @@ export class GiveawayCommand extends SlashCommandHandler {
           winnerIds,
         );
       } catch (err) {
+        announced = false;
         this.logger.warn(
-          { err, giveawayId: giveaway.id },
+          { err, giveawayId: giveaway.id, winnerIds },
           "Failed to announce rerolled giveaway winners",
         );
       }
+    }
+
+    if (!announced) {
+      await interaction.editReply({
+        embeds: [this.buildAnnouncementFailedEmbed(giveaway, winnerIds)],
+      });
+      return;
     }
 
     if (hasInsufficientWinners && reason) {
@@ -619,9 +693,8 @@ export class GiveawayCommand extends SlashCommandHandler {
         .setDescription(reason)
         .setColor(Color.Warning);
 
-      await interaction.reply({
+      await interaction.editReply({
         embeds: [embed],
-        ephemeral: true,
       });
       return;
     }
@@ -630,10 +703,24 @@ export class GiveawayCommand extends SlashCommandHandler {
       .setTitle("Giveaway rerolled!")
       .setColor(Color.Success);
 
-    await interaction.reply({
+    await interaction.editReply({
       embeds: [responseEmbed],
-      flags: MessageFlags.Ephemeral,
     });
+  }
+
+  /**
+   * Winners are drawn but nobody saw them, so show them to the host instead.
+   */
+  private buildAnnouncementFailedEmbed(
+    giveaway: Giveaway,
+    winnerIds: string[],
+  ): EmbedBuilder {
+    return new EmbedBuilder()
+      .setTitle("Winners picked, but I couldn't announce them")
+      .setDescription(
+        `I couldn't post the winners in <#${giveaway.channelId}>. Make sure I can view and send messages there.\n\n**Winners:** ${formatWinnerMentions(winnerIds)}`,
+      )
+      .setColor(Color.Warning);
   }
 
   private async getGiveawayChannel(

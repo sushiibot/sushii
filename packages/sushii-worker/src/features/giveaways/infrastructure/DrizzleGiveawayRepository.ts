@@ -1,4 +1,4 @@
-import { and, eq, lte, sql } from "drizzle-orm";
+import { and, desc, eq, lte, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 
 import * as schema from "@/infrastructure/database/schema";
@@ -106,7 +106,7 @@ export class DrizzleGiveawayRepository implements GiveawayRepository {
           eq(schema.giveawaysInAppPublic.isEnded, true),
         ),
       )
-      .orderBy(schema.giveawaysInAppPublic.endAt)
+      .orderBy(desc(schema.giveawaysInAppPublic.endAt))
       .limit(limit);
 
     return result.map((row) => this.mapToEntity(row));
@@ -163,16 +163,10 @@ export class DrizzleGiveawayRepository implements GiveawayRepository {
     return row ? this.mapToEntity(row) : null;
   }
 
-  async releaseEndingClaim(
-    giveawayId: string,
-    tx?: NodePgDatabase<typeof schema>,
-  ): Promise<void> {
-    const database = tx ?? this.db;
-
-    await database
-      .update(schema.giveawaysInAppPublic)
-      .set({ isEnded: false })
-      .where(eq(schema.giveawaysInAppPublic.id, BigInt(giveawayId)));
+  async transaction<T>(
+    fn: (tx: NodePgDatabase<typeof schema>) => Promise<T>,
+  ): Promise<T> {
+    return this.db.transaction(fn);
   }
 
   async update(
@@ -254,8 +248,9 @@ export class DrizzleGiveawayRepository implements GiveawayRepository {
       requiredNitroState: row.requiredNitroState ?? undefined,
       requiredBoosting: row.requiredBoosting ?? undefined,
       isEnded: row.isEnded,
-      startAt: new Date(row.startAt),
-      endAt: new Date(row.endAt),
+      // Stored without a time zone, always UTC
+      startAt: dayjs.utc(row.startAt).toDate(),
+      endAt: dayjs.utc(row.endAt).toDate(),
     };
 
     return Giveaway.fromData(data);

@@ -400,6 +400,7 @@ export function registerFeatures(
     logger,
     client,
     deploymentService,
+    guildConfigRepository: guildSettingsServices.guildConfigurationRepository,
   });
 
   // Legacy audit logs feature

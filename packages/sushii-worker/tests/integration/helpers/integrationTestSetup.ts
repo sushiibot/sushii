@@ -131,6 +131,7 @@ export async function setupIntegrationTest(): Promise<IntegrationTestServices> {
     logger,
     client: mockDiscord.client as unknown as Client,
     deploymentService,
+    guildConfigRepository,
   });
 
   return {

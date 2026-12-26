@@ -1,7 +1,10 @@
 import type { Logger } from "pino";
 
-import { GiveawayEntry } from "../domain/entities/GiveawayEntry";
-import type { GiveawayEntryRepository } from "../domain/repositories/GiveawayEntryRepository";
+import type {
+  CreateEntryResult,
+  DeleteEntryResult,
+  GiveawayEntryRepository,
+} from "../domain/repositories/GiveawayEntryRepository";
 
 export class GiveawayEntryService {
   constructor(
@@ -10,45 +13,39 @@ export class GiveawayEntryService {
   ) {}
 
   /**
-   * Returns false if the user already entered the giveaway.
+   * Saves the entry right away. Returns "not_active" if the giveaway has
+   * ended or was deleted.
    */
-  async addEntry(giveawayId: string, userId: string): Promise<boolean> {
-    this.logger.debug({ giveawayId, userId }, "Adding user to giveaway");
-
-    const existing = await this.giveawayEntryRepository.findByGiveawayAndUser(
+  async addEntry(
+    giveawayId: string,
+    userId: string,
+  ): Promise<CreateEntryResult> {
+    const result = await this.giveawayEntryRepository.createIfActive(
       giveawayId,
       userId,
     );
 
-    if (existing) {
-      this.logger.debug(
-        { giveawayId, userId },
-        "User already entered giveaway",
-      );
-      return false;
-    }
+    this.logger.debug({ giveawayId, userId, result }, "Giveaway entry added");
 
-    await this.giveawayEntryRepository.createBatch([
-      GiveawayEntry.create(giveawayId, userId),
-    ]);
-
-    this.logger.info(
-      { giveawayId, userId },
-      "User successfully entered giveaway",
-    );
-
-    return true;
+    return result;
   }
 
-  async removeEntry(giveawayId: string, userId: string): Promise<void> {
-    this.logger.debug({ giveawayId, userId }, "Removing user from giveaway");
-
-    await this.giveawayEntryRepository.delete(giveawayId, userId);
-
-    this.logger.info(
-      { giveawayId, userId },
-      "User successfully removed from giveaway",
+  /**
+   * Returns "not_active" if the giveaway has ended, entries can't be removed
+   * after winners are drawn.
+   */
+  async removeEntry(
+    giveawayId: string,
+    userId: string,
+  ): Promise<DeleteEntryResult> {
+    const result = await this.giveawayEntryRepository.deleteIfActive(
+      giveawayId,
+      userId,
     );
+
+    this.logger.debug({ giveawayId, userId, result }, "Giveaway entry removed");
+
+    return result;
   }
 
   async hasUserEntered(giveawayId: string, userId: string): Promise<boolean> {
