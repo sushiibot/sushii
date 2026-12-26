@@ -11,6 +11,7 @@ import type {
   DMResult,
 } from "@/features/moderation/shared/domain/entities/ModerationCase";
 import { ModerationCase } from "@/features/moderation/shared/domain/entities/ModerationCase";
+import type { CaseProofRepository } from "../../shared/domain/repositories/CaseProofRepository";
 import type { ModLogRepository } from "@/features/moderation/shared/domain/repositories/ModLogRepository";
 import { Reason } from "@/features/moderation/shared/domain/value-objects/Reason";
 import type { GuildConfig } from "@/shared/domain/entities/GuildConfig";
@@ -58,6 +59,7 @@ export class AuditLogService {
       ModLogMessageService,
       "refresh" | "adoptUnhosted"
     >,
+    private readonly caseProofRepository: Pick<CaseProofRepository, "add">,
   ) {}
 
   /**
@@ -476,6 +478,29 @@ export class AuditLogService {
     );
 
     const createdCase = await this.modLogRepository.createCase(newCase);
+    if (auditLogEvent.automodProof) {
+      try {
+        await this.caseProofRepository.add([
+          {
+            guildId: createdCase.guildId,
+            caseId: createdCase.caseId,
+            authorId: createdCase.executorId,
+            content: auditLogEvent.automodProof,
+            attachments: [],
+            sourceMessageUrl: null,
+            sourceAuthorId: null,
+            sourceContent: null,
+            hostMessageId: null,
+            source: "action",
+          },
+        ]);
+      } catch (err) {
+        this.logger.error(
+          { err, guildId: createdCase.guildId, caseId: createdCase.caseId },
+          "Failed to save AutoMod proof, continuing with timeout notification",
+        );
+      }
+    }
     this.logger.debug(
       { caseId: createdCase.caseId },
       "Created new mod log case",

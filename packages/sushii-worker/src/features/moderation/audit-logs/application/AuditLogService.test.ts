@@ -5,6 +5,7 @@ import pino from "pino";
 import { Ok } from "ts-results";
 
 import type { ModLogRepository } from "@/features/moderation/shared/domain/repositories/ModLogRepository";
+import "@/shared/domain/dayjs";
 import type { GuildConfigRepository } from "@/shared/domain/repositories/GuildConfigRepository";
 
 import { ModerationCase } from "../../shared/domain/entities/ModerationCase";
@@ -12,7 +13,7 @@ import { ActionType } from "../../shared/domain/value-objects/ActionType";
 import { Reason } from "../../shared/domain/value-objects/Reason";
 import { AuditLogService } from "./AuditLogService";
 import type { ModLogPostingService } from "./ModLogPostingService";
-import type { NativeTimeoutDMService } from "./NativeTimeoutDMService";
+import { NativeTimeoutDMService } from "./NativeTimeoutDMService";
 
 const GUILD = "187450744427773963";
 const TARGET = "912345678901234567";
@@ -52,6 +53,9 @@ describe("AuditLogService", () => {
   let adoptUnhosted: ReturnType<typeof mock>;
   let updateMessageId: ReturnType<typeof mock>;
   let service: AuditLogService;
+  let createCase: ReturnType<typeof mock>;
+  let addProof: ReturnType<typeof mock>;
+  let sendModerationDM: ReturnType<typeof mock>;
 
   const entry = {
     action: DiscordAuditLogEvent.MemberBanAdd,
@@ -73,7 +77,13 @@ describe("AuditLogService", () => {
     adoptUnhosted = mock(async () => undefined);
     updateMessageId = mock(async () => undefined);
 
+    createCase = mock(async (row: ModerationCase) => row);
+    addProof = mock(async () => []);
+    sendModerationDM = mock(async () => Ok({ channelId: "1", messageId: "2" }));
+
     const modLogRepository = {
+      createCase,
+      updateDMInfo: mock(async () => undefined),
       findPendingCase: mock(async (_g: string, _u: string, type: ActionType) =>
         type === ActionType.Ban ? pendingRow().withPending(true) : null,
       ),
@@ -85,10 +95,14 @@ describe("AuditLogService", () => {
 
     service = new AuditLogService(
       modLogRepository,
-      {} as NativeTimeoutDMService,
+      new NativeTimeoutDMService(
+        { sendModerationDM } as never,
+        pino({ level: "silent" }),
+      ),
       { postModLogMessage } as unknown as ModLogPostingService,
       {
         findByGuildId: mock(async () => ({
+          moderationSettings: { timeoutNativeDmEnabled: true },
           loggingSettings: { modLogChannel: LOG_CHANNEL, modLogEnabled: true },
         })),
       } as unknown as GuildConfigRepository,
@@ -97,8 +111,52 @@ describe("AuditLogService", () => {
       pino({ level: "silent" }),
       { isSuppressed: () => false } as never,
       { refresh, adoptUnhosted },
+      { add: addProof },
     );
   });
+
+  for (const reason of [
+    "[AutoMod] Spam: same message sent to 3 channels within 10 seconds",
+    "[AutoMod] Known scam image detected",
+    "Repeated mentions",
+  ]) {
+    test(`timeout case, proof and DM for ${reason}`, async () => {
+      const timeout = {
+        ...entry,
+        action: DiscordAuditLogEvent.MemberUpdate,
+        reason,
+        changes: [
+          {
+            key: "communication_disabled_until",
+            new: new Date(Date.now() + 600_000).toISOString(),
+          },
+        ],
+      } as unknown as GuildAuditLogsEntry;
+      findById.mockResolvedValue(null);
+      const result = await service.handleAuditLogEntry(timeout, guild);
+
+      expect(result.ok).toBe(true);
+      const row = createCase.mock.calls[0][0] as ModerationCase;
+      const dmReason = sendModerationDM.mock.calls[0][4] as Reason;
+      const automated = reason.startsWith("[AutoMod]");
+      const expected = automated ? "Spam" : reason;
+      expect(row.reason?.value).toBe(expected);
+      expect(dmReason.value).toBe(expected);
+      if (automated) {
+        expect(addProof).toHaveBeenCalledWith([
+          expect.objectContaining({
+            guildId: GUILD,
+            caseId: row.caseId,
+            authorId: MOD,
+            content: reason,
+            source: "action",
+          }),
+        ]);
+      } else {
+        expect(addProof).not.toHaveBeenCalled();
+      }
+    });
+  }
 
   test("posts the current row: a reason and DM deletion made while pending show up", async () => {
     const result = await service.handleAuditLogEntry(entry, guild);

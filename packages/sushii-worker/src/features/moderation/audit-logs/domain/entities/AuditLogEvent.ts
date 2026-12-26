@@ -18,6 +18,7 @@ export class AuditLogEvent {
     public readonly executorId?: string,
     public readonly reason?: string,
     public readonly timeoutChange?: TimeoutChange,
+    public readonly automodProof?: string,
   ) {}
 
   /**
@@ -76,13 +77,18 @@ export class AuditLogEvent {
           return undefined;
         }
 
+        // Keep detection thresholds out of both the stored reason and the DM.
+        const automodProof = base.reason?.startsWith("[AutoMod]")
+          ? base.reason
+          : undefined;
         return new AuditLogEvent(
           base.guildId,
           timeoutChange.actionType,
           base.targetId,
           base.executorId,
-          base.reason,
+          automodProof ? "Spam" : base.reason,
           timeoutChange,
+          automodProof,
         );
       }
       default:

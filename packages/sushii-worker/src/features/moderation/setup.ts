@@ -379,6 +379,7 @@ export function createModerationServices({
     logger.child({ module: "auditLogService" }),
     softbanSuppressionSet,
     modLogMessageService,
+    caseProofRepository,
   );
 
   return {

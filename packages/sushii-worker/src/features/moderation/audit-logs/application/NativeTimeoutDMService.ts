@@ -43,19 +43,8 @@ export class NativeTimeoutDMService {
         "Sending timeout DM to user",
       );
 
-      // Convert string reason to domain value object.
-      // AutoMod reasons contain internal rate details (e.g. channel counts,
-      // time windows) that should not be exposed to users in DMs.
-      let reason: Reason | null = null;
-      const rawReason = auditLogEvent.reason?.startsWith("[AutoMod]")
-        ? "Automated moderation action"
-        : auditLogEvent.reason;
-      if (rawReason) {
-        const reasonResult = Reason.create(rawReason);
-        if (reasonResult.ok) {
-          reason = reasonResult.val;
-        }
-      }
+      const result = Reason.create(auditLogEvent.reason ?? null);
+      const reason = result.ok ? result.val : null;
 
       // Use the DM notification service
       const dmResult = await this.dmNotificationService.sendModerationDM(
