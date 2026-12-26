@@ -4,6 +4,7 @@ export interface StoredImageResult {
   hash?: string;
   /** pHash bigint serialized as decimal string */
   phash: string;
+  normalizedPhash?: string;
   closestId: number | null;
   closestLabel: string | null;
   closestDistance: number | null;

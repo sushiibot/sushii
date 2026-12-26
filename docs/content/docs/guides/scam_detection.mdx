@@ -71,11 +71,12 @@ signals, such as the same images posted in several public channels within a
 couple of minutes, and only analyzes image content once that behavior crosses
 a high-confidence threshold.
 
-{/* source: packages/sushii-worker/src/features/automod/application/ScamImageHashService.ts#ScamImageHashService.computePhash @1f93e367, packages/sushii-worker/src/features/automod/application/ScamImageClassifier.ts#ScamImageClassifier.classify @1f3630f7 */}
+{/* source: packages/sushii-worker/src/features/automod/application/ScamImageHashService.ts#ScamImageHashService.fingerprint @8df65f05, packages/sushii-worker/src/features/automod/application/ScamImageHashService.ts#ScamImageHashService.normalizedHash @7dd86c15, packages/sushii-worker/src/features/automod/application/ScamImageClassifier.ts#ScamImageClassifier.classify @1f3630f7 */}
 
-sushii doesn't keep copies of your server's images. It stores a short
-fingerprint of each image, just enough to tell if two images match. You can't
-recreate or view the original image from that fingerprint. Images flagged as
+sushii doesn't keep copies of your server's images. It stores short
+fingerprints of known scam images. For light screenshots, it can also compare
+a second fingerprint after cropping and straightening the image. You can't
+recreate or view the original image from these fingerprints. Images flagged as
 possible scams may be sent to an AI service to check whether they're scams.
 
 See the [Privacy Policy](/privacy) for the full details.

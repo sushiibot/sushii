@@ -1,4 +1,4 @@
-import { asc, desc, inArray, sql } from "drizzle-orm";
+import { asc, desc, inArray, isNotNull, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 
 import { scamImageHashesInAppPublic } from "@/infrastructure/database/schema";
@@ -29,10 +29,12 @@ export class DrizzleScamImageHashRepository implements ScamImageHashRepository {
 
   async findClosest(
     phash: bigint,
+    kind: "original" | "normalized" = "original",
   ): Promise<{ entry: ScamImageHash; phashDistance: number } | null> {
     const signedPhash = toSignedBigint(phash);
 
-    const phashDistanceExpr = sql<number>`COALESCE(bit_count(${scamImageHashesInAppPublic.phash}::bit(64) # ${signedPhash}::bigint::bit(64)), 64)`;
+    const column = kind === "normalized" ? scamImageHashesInAppPublic.normalizedPhash : scamImageHashesInAppPublic.phash;
+    const phashDistanceExpr = sql<number>`bit_count(${column}::bit(64) # ${signedPhash}::bigint::bit(64))`.mapWith(Number);
 
     const rows = await this.db
       .select({
@@ -44,6 +46,7 @@ export class DrizzleScamImageHashRepository implements ScamImageHashRepository {
         phashDistance: phashDistanceExpr,
       })
       .from(scamImageHashesInAppPublic)
+      .where(isNotNull(column))
       .orderBy(asc(phashDistanceExpr))
       .limit(1);
 
@@ -57,13 +60,14 @@ export class DrizzleScamImageHashRepository implements ScamImageHashRepository {
     };
   }
 
-  async add(phash: bigint, label?: string, s3Key?: string): Promise<number> {
+  async add(phash: bigint, label?: string, s3Key?: string, normalizedPhash?: bigint): Promise<number> {
     const signedPhash = toSignedBigint(phash);
 
     const rows = await this.db
       .insert(scamImageHashesInAppPublic)
       .values({
         phash: signedPhash,
+        normalizedPhash: normalizedPhash === undefined ? null : toSignedBigint(normalizedPhash),
         label: label ?? null,
         s3Key: s3Key ?? null,
       })

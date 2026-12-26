@@ -1,8 +1,8 @@
 import sharp from "sharp";
 import type { Logger } from "pino";
-import opentelemetry, { SpanKind, SpanStatusCode, type Span } from "@opentelemetry/api";
+import opentelemetry, { SpanKind, type Span } from "@opentelemetry/api";
 
-import { filenameFromUrl } from "../utils/imageUtils";
+import { isLightScreenshot, normalizeScreenshot } from "./normalizeScreenshot";
 
 const tracer = opentelemetry.trace.getTracer("automod");
 
@@ -62,9 +62,24 @@ export class ScamImageHashService {
     private readonly imageStore?: ScamImageStore,
   ) {}
 
-  async computePhash(buffer: Buffer): Promise<bigint> {
+  async fingerprint(buffer: Buffer) {
     const data = await this.toGreyscaleRaw(buffer, 32, 32);
 
+    return { phash: this.hashPixels(data), lightScreenshot: isLightScreenshot(data) };
+  }
+
+  async normalizedHash(buffer: Buffer): Promise<bigint | undefined> {
+    try {
+      const pixels = await normalizeScreenshot(buffer);
+      return pixels ? this.hashPixels(pixels) : undefined;
+    } catch (err) {
+      // Optional processing must never prevent registration of a valid original.
+      this.logger.warn({ err }, "Failed to normalize scam screenshot");
+      return undefined;
+    }
+  }
+
+  private hashPixels(data: Buffer): bigint {
     const pixels: Float64Array[] = Array.from({ length: 32 }, (_, row) =>
       Float64Array.from({ length: 32 }, (_, col) => data[row * 32 + col]),
     );
@@ -100,6 +115,7 @@ export class ScamImageHashService {
     filename: string,
     userId: string,
     label?: string,
+    normalizedPhash?: bigint,
   ): Promise<number> {
     const s3Key = await this.imageStore?.store({
       buffer,
@@ -111,7 +127,7 @@ export class ScamImageHashService {
       filename,
     }) ?? null;
 
-    return this.repository.add(phash, label, s3Key ?? undefined);
+    return this.repository.add(phash, label, s3Key ?? undefined, normalizedPhash);
   }
 
   async checkAttachments(
@@ -152,10 +168,23 @@ export class ScamImageHashService {
         this.metrics.downloadDurationHistogram.record(Date.now() - downloadStart);
 
         const hashStart = Date.now();
-        const phash = await this.computePhash(buffer);
+        const { phash, lightScreenshot } = await this.fingerprint(buffer);
         this.metrics.hashDurationHistogram.record(Date.now() - hashStart);
 
-        const closest = await this.repository.findClosest(phash);
+        let closest = await this.repository.findClosest(phash);
+        let kind = "original";
+        if (lightScreenshot && (!closest || closest.phashDistance > SCAM_HASH_MATCH_THRESHOLD)) {
+          const start = performance.now();
+          const normalized = await this.normalizedHash(buffer);
+          this.metrics.hashDurationHistogram.record(performance.now() - start, { kind: "normalized" });
+          if (normalized !== undefined) {
+            const alternative = await this.repository.findClosest(normalized, "normalized");
+            if (alternative && (!closest || alternative.phashDistance < closest.phashDistance)) {
+              closest = alternative;
+              kind = "normalized";
+            }
+          }
+        }
 
         if (closest) {
           this.metrics.nearestDistanceHistogram.record(closest.phashDistance);
@@ -163,12 +192,13 @@ export class ScamImageHashService {
 
         if (closest && closest.phashDistance <= SCAM_HASH_MATCH_THRESHOLD) {
           this.metrics.checkCounter.add(1, { outcome: "match" });
-          this.metrics.matchCounter.add(1);
+          this.metrics.matchCounter.add(1, { kind });
           this.logger.info(
             {
               url,
               guildId,
               userId,
+              kind,
               closestId: closest.entry.id,
               closestLabel: closest.entry.label,
               phashDistance: closest.phashDistance,
@@ -178,6 +208,7 @@ export class ScamImageHashService {
           );
           span.setAttributes({
             "hash.outcome": "match",
+            "hash.kind": kind,
             "hash.closest_distance": closest.phashDistance,
             "hash.closest_id": closest.entry.id,
           });

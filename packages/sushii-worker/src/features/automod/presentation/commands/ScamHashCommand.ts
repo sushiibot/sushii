@@ -20,7 +20,6 @@ import {
   type ScamImageHashService,
 } from "../../application/ScamImageHashService";
 import { isImageAttachment } from "../../utils/attachmentUtils";
-import { formatDhash } from "../../utils/bigintUtils";
 
 const LIST_PAGE_SIZE = 25;
 
@@ -130,7 +129,7 @@ export class ScamHashCommand extends SlashCommandHandler {
     }
 
     const buffer = Buffer.from(await response.arrayBuffer());
-    const phash = await this.hashService.computePhash(buffer);
+    const { phash, lightScreenshot } = await this.hashService.fingerprint(buffer);
 
     const closest = await this.repository.findClosest(phash);
     if (closest && closest.phashDistance <= SCAM_HASH_DEDUP_THRESHOLD) {
@@ -141,7 +140,8 @@ export class ScamHashCommand extends SlashCommandHandler {
       return;
     }
 
-    const id = await this.hashService.addHashEntry(phash, buffer, attachment.name, interaction.user.id, label);
+    const normalized = lightScreenshot ? await this.hashService.normalizedHash(buffer) : undefined;
+    const id = await this.hashService.addHashEntry(phash, buffer, attachment.name, interaction.user.id, label, normalized);
 
     await interaction.editReply(
       `Stored scam hash **#${id}**${label ? ` · ${label}` : ""}`,

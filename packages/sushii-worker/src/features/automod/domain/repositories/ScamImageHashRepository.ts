@@ -10,8 +10,9 @@ export interface ScamImageHashRepository {
   findById(id: number): Promise<ScamImageHash | null>;
   findClosest(
     phash: bigint,
+    kind?: "original" | "normalized",
   ): Promise<{ entry: ScamImageHash; phashDistance: number } | null>;
-  add(phash: bigint, label?: string, s3Key?: string): Promise<number>;
+  add(phash: bigint, label?: string, s3Key?: string, normalizedPhash?: bigint): Promise<number>;
   delete(id: number): Promise<boolean>;
   removeByPhashes(phashes: bigint[]): Promise<void>;
   list(): Promise<ScamImageHash[]>;

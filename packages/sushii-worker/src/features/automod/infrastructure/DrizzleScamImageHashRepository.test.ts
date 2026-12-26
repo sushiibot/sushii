@@ -25,6 +25,18 @@ describe("DrizzleScamImageHashRepository", () => {
     await db.delete(schema.scamImageHashesInAppPublic);
   });
 
+  test("keeps normalized comparisons separate and removes both hashes together", async () => {
+    const legacy = await repo.add(42n);
+    expect(await repo.findClosest(42n, "normalized")).toBeNull();
+    const id = await repo.add(7n, "new", undefined, 42n);
+    expect((await repo.findClosest(42n))?.entry.id).toBe(legacy);
+    const closest = await repo.findClosest(43n, "normalized");
+    expect(closest?.entry.id).toBe(id);
+    expect(closest?.phashDistance).toBe(1);
+    await repo.removeByPhashes([7n]);
+    expect(await repo.findClosest(42n, "normalized")).toBeNull();
+  });
+
   describe("findById", () => {
     test("returns the entry when it exists", async () => {
       const id = await repo.add(123n, "test label", "scam-images/test.png");

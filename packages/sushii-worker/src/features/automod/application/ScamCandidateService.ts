@@ -62,6 +62,7 @@ interface ImageResult {
   filename: string;
   buffer: Buffer;
   phash: bigint;
+  normalizedPhash?: bigint;
   closestId: number | null;
   closestLabel: string | null;
   closestDistance: number | null;
@@ -380,7 +381,10 @@ export class ScamCandidateService {
 
     for (const r of imageResults.filter((img) => img.isNew)) {
       try {
-        const id = await this.hashRepository.add(BigInt(r.phash), label, r.s3Key ?? undefined);
+        const id = await this.hashRepository.add(
+          BigInt(r.phash), label, r.s3Key ?? undefined,
+          r.normalizedPhash === undefined ? undefined : BigInt(r.normalizedPhash),
+        );
         added.push({ id, filename: r.filename });
       } catch (err) {
         this.logger.error({ err, filename: r.filename }, "Failed to add scam hash from candidate review");
@@ -752,7 +756,7 @@ export class ScamCandidateService {
                 throw new Error("oversized dimensions");
               }
 
-              const phash = await this.hashService.computePhash(buffer);
+              const { phash, lightScreenshot } = await this.hashService.fingerprint(buffer);
               const closest = await this.hashRepository.findClosest(phash);
               const isNew = !closest || closest.phashDistance > SCAM_HASH_DEDUP_THRESHOLD;
               const filename = `${idx}_${filenameFromUrl(url)}`;
@@ -773,6 +777,7 @@ export class ScamCandidateService {
                 filename,
                 buffer,
                 phash,
+                normalizedPhash: isNew && lightScreenshot ? await this.hashService.normalizedHash(buffer) : undefined,
                 closestId: closest?.entry.id ?? null,
                 closestLabel: closest?.entry.label ?? null,
                 closestDistance: closest?.phashDistance ?? null,
@@ -866,6 +871,7 @@ export class ScamCandidateService {
     const imageResults = results.map((r) => ({
       filename: r.filename,
       phash: r.phash.toString(),
+      normalizedPhash: r.normalizedPhash?.toString(),
       closestId: r.closestId,
       closestLabel: r.closestLabel,
       closestDistance: r.closestDistance,

@@ -40,6 +40,7 @@ function state(
       {
         filename: "0_scam.png",
         phash: "12345",
+        normalizedPhash: "67890",
         closestId: null,
         closestLabel: null,
         closestDistance: null,
@@ -256,6 +257,7 @@ describe("ScamCandidateService.handleLabelModal", () => {
       12345n,
       "promo",
       undefined,
+      67890n,
     );
     expect(expectOnlyUpdate(r)).toContain("Added 1 image");
   });

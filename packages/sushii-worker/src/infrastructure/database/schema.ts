@@ -315,6 +315,7 @@ export const guildConfigsInAppPublic = appPublic.table("guild_configs", {
 export const scamImageHashesInAppPublic = appPublic.table("scam_image_hashes", {
   id: serial().primaryKey().notNull(),
   phash: bigint({ mode: "bigint" }),
+  normalizedPhash: bigint("normalized_phash", { mode: "bigint" }),
   label: text(),
   s3Key: text("s3_key"),
   addedAt: timestamp("added_at", { mode: "date" }).defaultNow().notNull(),

@@ -666,6 +666,13 @@
       "when": 1797550384828,
       "tag": "0094_screening_rules",
       "breakpoints": false
+    },
+    {
+      "idx": 95,
+      "version": "7",
+      "when": 1798241619903,
+      "tag": "0095_normalized_scam_phash",
+      "breakpoints": false
     }
   ]
 }
