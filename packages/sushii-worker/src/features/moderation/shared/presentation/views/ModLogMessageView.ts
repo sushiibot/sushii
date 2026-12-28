@@ -34,7 +34,7 @@ import { isGalleryMedia } from "../caseMedia";
 import { buildAddProofCustomId } from "../proof/customIds";
 import {
   PROOF_EMOJIS,
-  proofEntryText,
+  compactProofEntryText,
   proofFileLinks,
   proofHeading,
   proofMediaUrls,
@@ -141,10 +141,10 @@ const ACTION_TITLES: Partial<Record<ActionType, string>> = {
   [ActionType.Softban]: "Softbanned",
   [ActionType.Kick]: "Kicked",
   [ActionType.Timeout]: "Timed out",
-  [ActionType.TimeoutAdjust]: "Timeout changed",
-  [ActionType.TimeoutRemove]: "Timeout removed",
+  [ActionType.TimeoutAdjust]: "Timeout changed for",
+  [ActionType.TimeoutRemove]: "Timeout removed for",
   [ActionType.Warn]: "Warned",
-  [ActionType.Note]: "Note",
+  [ActionType.Note]: "Note for",
 };
 
 function unix(date: Date | dayjs.Dayjs): number {
@@ -449,8 +449,11 @@ function buildProofText(input: ModLogMessageInput): string {
   if (proofs.length === 0 && !input.moreProofUrl) {
     lines.push("-# No proof yet.");
   }
-  for (const proof of proofs) {
-    lines.push(proofEntryText(proof, emojis));
+  if (proofs.length > 0) {
+    lines.push(
+      "",
+      proofs.map((proof) => compactProofEntryText(proof, emojis)).join("\n\n"),
+    );
   }
   if (input.moreProofUrl) {
     lines.push(`-# More proof in the reply below: ${input.moreProofUrl}`);
@@ -473,7 +476,7 @@ export function buildModLogMessage(input: ModLogMessageInput): ModLogMessage {
 
   const title = withEmoji(
     emojis[getActionTypeBotEmoji(type)],
-    `${ACTION_TITLES[type] ?? formatActionTypeAsSentence(type)} · Case #${moderationCase.caseId}`,
+    `${ACTION_TITLES[type] ?? formatActionTypeAsSentence(type)} ${escapeMarkdown(target.username)} · Case #${moderationCase.caseId}`,
   );
   const executorId = moderationCase.executorId ?? input.fallbackExecutorId;
   // The tag keeps former mods identifiable when the mention can't resolve.
@@ -482,7 +485,7 @@ export function buildModLogMessage(input: ModLogMessageInput): ModLogMessage {
     : "";
   const header = [
     `### ${title}`,
-    `**User:** <@${target.id}> · ${escapeMarkdown(target.username)} · \`${target.id}\``,
+    `**User:** <@${target.id}> · \`${target.id}\``,
     ...(executorId ? [`**Moderator:** <@${executorId}>${moderatorTag}`] : []),
   ].join("\n");
 
@@ -526,9 +529,11 @@ export function buildModLogMessage(input: ModLogMessageInput): ModLogMessage {
       new TextDisplayBuilder().setContent(buildReasonText(input)),
     );
 
-  container.addTextDisplayComponents(
-    new TextDisplayBuilder().setContent(buildProofText(input)),
-  );
+  container
+    .addSeparatorComponents(separator())
+    .addTextDisplayComponents(
+      new TextDisplayBuilder().setContent(buildProofText(input)),
+    );
 
   const proofs = input.proofs ?? [];
   const media = proofMediaUrls(proofs);

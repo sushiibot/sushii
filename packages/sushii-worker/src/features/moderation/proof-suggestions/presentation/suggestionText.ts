@@ -105,12 +105,6 @@ function unix(date: Date): number {
   return Math.floor(date.getTime() / 1000);
 }
 
-function timeRange(suggestion: ProofSuggestion): string {
-  const first = unix(suggestion.firstAt);
-  const last = unix(suggestion.lastAt);
-  return first === last ? `<t:${last}:R>` : `<t:${first}:R> – <t:${last}:R>`;
-}
-
 function pickerTimeRange(suggestion: ProofSuggestion): string {
   const first = unix(suggestion.firstAt);
   const last = unix(suggestion.lastAt);
@@ -125,17 +119,27 @@ function visibility(suggestion: ProofSuggestion): string {
   return deleted > 0 ? `${deleted} deleted` : "still visible";
 }
 
-/** One quoted line for the public response: counts, channel and times only, never content. */
-export function responseLine(suggestion: ProofSuggestion): string {
+/** Keep public suggestions free of message content, even when previews are available. */
+function responseLine(
+  suggestion: ProofSuggestion,
+  actionTime: Date,
+  actionType: ActionType,
+): string {
   const emoji = KIND_EMOJI[suggestion.kind];
-  if (suggestion.kind === "automod") {
-    return `> ${emoji} **AutoMod alert** · ${escapeMarkdown(ruleName(suggestion))} · ${timeRange(suggestion)}`;
-  }
-  const where = `**${countLabel(suggestion)}** in <#${suggestion.channelId}>`;
-  if (suggestion.kind === "deleted") {
-    return `> ${emoji} ${where} · ${timeRange(suggestion)}`;
-  }
-  return `> ${emoji} ${where} · ${visibility(suggestion)} · ${timeRange(suggestion)}`;
+  const label =
+    suggestion.kind === "automod"
+      ? `**AutoMod alert** · ${escapeMarkdown(ruleName(suggestion))}`
+      : `**${countLabel(suggestion)}** in <#${suggestion.channelId}>`;
+  const when = relativeTimeRange(
+    suggestion.firstAt,
+    suggestion.lastAt,
+    actionTime,
+  );
+  const deleted =
+    suggestion.kind === "recent" && suggestion.deletedCount
+      ? ` · ${visibility(suggestion)}`
+      : "";
+  return `${emoji} ${label}\n-# ${when} the ${actionNoun(actionType)}${deleted}`;
 }
 
 /** Message log links are deduped per post, so runs with deleted messages may save fewer. */
@@ -161,16 +165,19 @@ export function linksEstimate(suggestions: readonly ProofSuggestion[]): {
 export function responseBlockText(input: {
   suggestions: readonly ProofSuggestion[];
   targetName: string;
+  actionTime: Date;
   actionType: ActionType;
 }): string {
   const { suggestions } = input;
   const { count, exact } = linksEstimate(suggestions);
   const links = `${exact ? "" : "up to "}${plural(count, "link")}`;
   return [
-    `**💡 ${plural(suggestions.length, "suggestion")}** · from ${escapeMarkdown(input.targetName)}'s messages before the ${actionNoun(input.actionType)}`,
-    ...suggestions.map(responseLine),
-    `-# Adds ${links}. Review shows previews only you can see.`,
-  ].join("\n");
+    `**💡 Suggested proof for ${escapeMarkdown(input.targetName)}**`,
+    ...suggestions.map((suggestion) =>
+      responseLine(suggestion, input.actionTime, input.actionType),
+    ),
+    `-# Adds ${links}. Previews are private.`,
+  ].join("\n\n");
 }
 
 /** Heading and what the suggestion saves, for the ephemeral picker. */

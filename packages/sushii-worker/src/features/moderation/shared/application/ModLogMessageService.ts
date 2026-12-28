@@ -27,7 +27,7 @@ import type { CaseProofRepository } from "../domain/repositories/CaseProofReposi
 import type { ModLogRepository } from "../domain/repositories/ModLogRepository";
 import { isGalleryMedia } from "../presentation/caseMedia";
 import {
-  proofEntryText,
+  compactProofEntryText,
   proofFileLinks,
 } from "../presentation/proof/proofBlock";
 import {
@@ -218,13 +218,13 @@ function proofTextLength(proof: ModLogProof): number {
     (url) => !url.startsWith("attachment://"),
   );
   return (
-    proofEntryText(proof, PROOF_TEXT_EMOJIS).length +
-    1 +
+    compactProofEntryText(proof, PROOF_TEXT_EMOJIS).length +
+    2 + // blank line between proof entries
     links.reduce((sum, url) => sum + url.length + 1, 0)
   );
 }
 
-// proofEntryText doesn't use emojis; only lengths are measured here.
+// compactProofEntryText doesn't use emojis; only lengths are measured here.
 const PROOF_TEXT_EMOJIS = { lock: "", attachment: "" };
 
 function toAttachment(file: ProofUpload, name: string): AttachmentBuilder {

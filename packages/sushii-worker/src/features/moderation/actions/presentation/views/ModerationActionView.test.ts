@@ -48,6 +48,7 @@ import {
   expireActionResponse,
   hasSavePrompt,
   isResponseExpired,
+  postedProofText,
   postedResponseDiffers,
   postedStaleUrl,
   rebuildActionResponse,
@@ -56,6 +57,7 @@ import {
   staleLine,
   templateNote,
   unknownShortcutNote,
+  withSuggestionBlock,
 } from "./ModerationActionView";
 
 function must<T>(value: T | null | undefined): T {
@@ -133,20 +135,6 @@ function textById(container: APIContainerComponent, id: number): string | null {
         return nested.content;
       }
     }
-  }
-  return null;
-}
-
-function sectionButton(
-  container: APIContainerComponent,
-  id: number,
-): APIButtonComponentWithCustomId | null {
-  const section = byId(container, id);
-  if (
-    section?.type === ComponentType.Section &&
-    section.accessory.type === ComponentType.Button
-  ) {
-    return section.accessory as APIButtonComponentWithCustomId;
   }
   return null;
 }
@@ -343,6 +331,7 @@ describe("buildActionResultMessage", () => {
       ACTION_RESPONSE_IDS.reason,
       ACTION_RESPONSE_IDS.reasonRow,
       ComponentType.Separator,
+      PROOF_TEXT_ID_BASE + 1,
       ACTION_RESPONSE_IDS.proofSection,
     ]);
     expect(reasonText(container)).toBe(
@@ -353,9 +342,9 @@ describe("buildActionResultMessage", () => {
       ["Delete DM", "modAction/dm/delete/4822"],
       ["Add proof", "caseProof/add/4822"],
     ]);
-    expect(
-      sectionButton(container, ACTION_RESPONSE_IDS.proofSection)?.label,
-    ).toBe("Add proof");
+    expect(byId(container, ACTION_RESPONSE_IDS.proofSection)?.type).toBe(
+      ComponentType.ActionRow,
+    );
     expectWithinLimits(container);
   });
 
@@ -651,8 +640,79 @@ describe("buildActionResultMessage", () => {
     test("without entries: a hint and the Add proof button", () => {
       const text = proofText(json(render()));
       expect(text).toBe(
-        `**${emojis.lock} Proof** · mods only\n-# None yet. Add screenshots, message links or context for other mods.`,
+        `**${emojis.lock} Proof** · mods only\n-# No proof yet.`,
       );
+    });
+
+    test("older proof sections still accept suggestions and rebuild with a button row", () => {
+      const legacy = json(render());
+      const content = must(proofTextComponent(legacy));
+      const accessory = must(
+        buttons(legacy).find((b) => b.label === "Add proof"),
+      );
+      legacy.components.splice(-2, 2, {
+        type: ComponentType.Section,
+        id: ACTION_RESPONSE_IDS.proofSection,
+        components: [content],
+        accessory,
+      });
+      expect(postedProofText([legacy])).toBe(content.content);
+      const updated = must(
+        withSuggestionBlock(
+          [legacy],
+          [
+            {
+              type: ComponentType.TextDisplay,
+              id: ACTION_RESPONSE_IDS.suggestions,
+              content: "Suggested proof",
+            },
+          ],
+        ),
+      );
+      expect(topLevelTypes(json(updated)).slice(-2)).toEqual([
+        ACTION_RESPONSE_IDS.proofSection,
+        ACTION_RESPONSE_IDS.suggestions,
+      ]);
+      const rebuilt = json(rebuild(updated, { cases: [makeCase()] }));
+      expect(byId(rebuilt, ACTION_RESPONSE_IDS.proofSection)?.type).toBe(
+        ComponentType.ActionRow,
+      );
+      expect(
+        buttons(rebuilt).filter((b) => b.custom_id === accessory.custom_id),
+      ).toHaveLength(1);
+    });
+
+    test("suggested links use full-width channel groups above Add proof", () => {
+      const links = [
+        "https://discord.com/channels/1/2/3",
+        "https://discord.com/channels/1/2/4",
+      ];
+      const container = json(
+        render({
+          proofs: [
+            proof({
+              source: "suggestion",
+              content: `💬 2 messages in <#2> · ${links.join(" ")}`,
+            }),
+            proof({
+              source: "suggestion",
+              content:
+                "💬 1 message in <#5> · https://discord.com/channels/1/5/6",
+            }),
+          ],
+        }),
+      );
+      expect(proofText(container)).toBe(
+        [
+          `**${emojis.lock} Proof** · mods only`,
+          `<#2> **2 messages**\n${links.join(" ")}`,
+          "<#5> **1 message**\nhttps://discord.com/channels/1/5/6",
+        ].join("\n\n"),
+      );
+      expect(topLevelTypes(container).slice(-2)).toEqual([
+        PROOF_TEXT_ID_BASE + 2,
+        ACTION_RESPONSE_IDS.proofSection,
+      ]);
     });
 
     test("entries oldest first, media in a gallery, other files as raw links", () => {
@@ -680,9 +740,11 @@ describe("buildActionResultMessage", () => {
       expect(proofText(container)).toBe(
         [
           `**${emojis.lock} Proof** · mods only`,
+          "",
           `-# <@${MOD}> · <t:1793098800:R> · 2 files`,
           "Reported in #reports",
           "https://cdn.discordapp.com/attachments/1/2/log.txt",
+          "",
           `-# <@${OTHER_MOD}> · <t:1793098800:R> · message from <@${TARGET}>`,
           "> free nitro",
           MOD_LOG_URL,

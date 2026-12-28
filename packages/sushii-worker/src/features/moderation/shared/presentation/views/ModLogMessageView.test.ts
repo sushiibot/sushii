@@ -212,6 +212,7 @@ describe("buildModLogMessage", () => {
       ComponentType.Section,
       ComponentType.Separator,
       ComponentType.TextDisplay,
+      ComponentType.Separator,
       ComponentType.TextDisplay,
       ComponentType.MediaGallery,
       ComponentType.TextDisplay,
@@ -224,7 +225,7 @@ describe("buildModLogMessage", () => {
       content:
         "https://cdn.discordapp.com/attachments/1/2/log.txt?ex=1&is=2&hm=3&",
     });
-    const gallery = container.components[4] as APIMediaGalleryComponent;
+    const gallery = container.components[5] as APIMediaGalleryComponent;
     expect(gallery.items).toEqual([
       {
         media: {
@@ -234,7 +235,30 @@ describe("buildModLogMessage", () => {
     ]);
 
     expect(texts(container)[2]).toBe(
-      `**${emojis.lock} Proof** · mods only\n-# <@${SETTER}> · <t:${PROOF_UNIX}:R> · 2 files\nSame scam in DMs`,
+      `**${emojis.lock} Proof** · mods only\n\n-# <@${SETTER}> · <t:${PROOF_UNIX}:R> · 2 files\nSame scam in DMs`,
+    );
+  });
+
+  test("suggested proof keeps deleted counts and raw log links without a byline", () => {
+    const url = "https://discord.com/channels/1/2/3";
+    const container = render(makeCase({ reason: "Raid" }), {
+      proofs: [
+        proof({
+          source: "suggestion",
+          content: `🗑️ 4 deleted messages in <#5> · ${url}`,
+        }),
+        proof({
+          source: "suggestion",
+          content: `🤖 AutoMod alert · Scam links · blocked in <#6> · ${url}`,
+        }),
+      ],
+    });
+    expect(texts(container)[2]).toBe(
+      [
+        `**${emojis.lock} Proof** · mods only`,
+        `<#5> **4 deleted messages**\n${url}`,
+        `🤖 AutoMod alert · Scam links · blocked in <#6>\n${url}`,
+      ].join("\n\n"),
     );
   });
 
@@ -293,7 +317,7 @@ describe("buildModLogMessage", () => {
     const section = container.components[0] as APISectionComponent;
     expect(section.type).toBe(ComponentType.Section);
     expect(section.components[0]?.content).toBe(
-      `### ${emojis.ban} Banned · Case #4822\n**User:** <@${TARGET}> · spambot · \`${TARGET}\`\n**Moderator:** <@${EXECUTOR}>`,
+      `### ${emojis.ban} Banned spambot · Case #4822\n**User:** <@${TARGET}> · \`${TARGET}\`\n**Moderator:** <@${EXECUTOR}>`,
     );
 
     expect(allText(container)).toContain(
@@ -591,7 +615,7 @@ describe("buildModLogMessage", () => {
     for (const item of menuGroups(container).flat()) {
       expect(item.emoji).toBeUndefined();
     }
-    expect(allText(container)).toContain("### Banned · Case #4822");
+    expect(allText(container)).toContain("### Banned spambot · Case #4822");
     expect(allText(container)).toContain("**Reason** · sent by DM\nx");
     expect(allText(container)).toContain("**Proof** · mods only");
   });

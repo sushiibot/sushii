@@ -453,7 +453,8 @@ describe("ModLogMessageService.render", () => {
 
     const json = text(await service.render(makeCase()));
 
-    expect(json).toContain(`<@${TARGET}> · spambot · \`${TARGET}\``);
+    expect(json).toContain("spambot · Case #");
+    expect(json).toContain(`<@${TARGET}> · \`${TARGET}\``);
     expect(json).not.toContain("renamed_now");
     expect(json).toContain(`**Moderator:** <@${EXECUTOR}> · tzuyu`);
   });
@@ -952,7 +953,7 @@ describe("ModLogMessageService.hostProof", () => {
       MORE_PROOF_LINE_RESERVE -
       DELETE_DM_PROMPT_RESERVE -
       base -
-      (meta.length + 2);
+      (meta.length + 3); // blank line before the entry, newline after metadata
 
     const fitting = v2Message(null);
     const fits = await setup({ posted: fitting }).service.hostProof(

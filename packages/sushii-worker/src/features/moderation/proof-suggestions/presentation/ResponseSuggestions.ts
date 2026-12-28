@@ -92,6 +92,7 @@ export class ResponseSuggestions {
           fingerprint: this.flow.fingerprint(suggestions),
           suggestions,
           targetName: moderationCase.userTag,
+          actionTime: moderationCase.actionTime,
           actionType: moderationCase.actionType,
         }),
       );

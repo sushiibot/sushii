@@ -12,7 +12,7 @@ import Color from "@/utils/colors";
 
 import {
   type ProofEmojis,
-  proofEntryText,
+  compactProofEntryText,
   proofFileLinks,
   proofMediaUrls,
 } from "../proof/proofBlock";
@@ -81,7 +81,7 @@ export function proofReplyParts(
   linkReserve: number,
 ): ProofReplyPart[] {
   const pieces = splitAtLineBreaks(
-    proofEntryText(proof, emojis),
+    compactProofEntryText(proof, emojis),
     PROOF_REPLY_TEXT_MAX_LENGTH,
   );
   const last = pieces.at(-1) ?? "";

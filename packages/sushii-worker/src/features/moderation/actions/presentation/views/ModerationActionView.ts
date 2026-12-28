@@ -42,7 +42,7 @@ import { splitCaseAttachments } from "@/features/moderation/shared/presentation/
 import {
   PROOF_EMOJIS,
   addProofButton,
-  proofEntryText,
+  compactProofEntryText,
   proofFileLinks,
   proofHeading,
   proofMediaUrls,
@@ -113,7 +113,7 @@ export const ACTION_RESPONSE_IDS = {
   media: 2011,
   reasonRow: 2012,
   confirm: 2013,
-  proofSection: 2014,
+  proofSection: 2014, // Add proof row, formerly a section with a button accessory
   status: 2016,
   suggestions: 2017,
   suggestionsRow: 2018,
@@ -171,8 +171,7 @@ export function staleLine(modLogUrl: string | null): string {
 const TOO_MANY_CASES_LINE =
   "-# These cases are too spread out for buttons. Change them from the mod log entries or with `/reason`.";
 
-const NO_PROOF_LINE =
-  "-# None yet. Add screenshots, message links or context for other mods.";
+const NO_PROOF_LINE = "-# No proof yet.";
 
 /** Discord's cap on text across all text displays in one message. */
 const MESSAGE_TEXT_MAX_LENGTH = 4000;
@@ -286,13 +285,13 @@ function buildHeader(
   const caseIds = entries.flatMap((e) =>
     e.result.ok ? [e.result.val.caseId] : [],
   );
-  const by = byline(caseIds, executor, now);
+  const by = byline(entries.length === 1 ? [] : caseIds, executor, now);
 
   if (entries.length === 1) {
     const [entry] = entries;
     const name = escapeMarkdown(entry.target.user.username);
     const title = entry.result.ok
-      ? withEmoji(actionEmoji, `${done} ${name}`)
+      ? withEmoji(actionEmoji, `${done} ${name} · ${formatCaseRefs(caseIds)}`)
       : withEmoji(emojis.fail, `Couldn't ${fail} ${name}`);
     const errorLine = entry.result.ok
       ? ""
@@ -888,20 +887,23 @@ function proofText(
   let length = intro.length;
   for (const [index, proof] of proofs.entries()) {
     const entry = [
-      proofEntryText(proof, emojis),
+      compactProofEntryText(proof, emojis),
       ...proofFileLinks([proof]),
     ].join("\n");
     const remaining = proofs.length - index - 1;
     const room = maxLength - (remaining > 0 ? OVERFLOW_LINE_MAX_LENGTH + 1 : 0);
-    if (length + 1 + entry.length > room) {
+    if (length + 2 + entry.length > room) {
       break;
     }
     shown.push(entry);
-    length += 1 + entry.length;
+    length += 2 + entry.length;
   }
 
   const hidden = proofs.length - shown.length;
-  const lines = [intro, ...shown];
+  const lines = [intro];
+  if (shown.length) {
+    lines.push("", shown.join("\n\n"));
+  }
   if (hidden > 0) {
     lines.push(overflowLine(hidden, body.modLogUrl ?? null));
   }
@@ -1011,13 +1013,12 @@ function assemble(
     proofTextId(body.proofs),
     proofText(body, gallery !== null, proofRoom),
   );
-  const proofSection = encoded
-    ? new SectionBuilder()
+  const proofRow = encoded
+    ? new ActionRowBuilder<ButtonBuilder>()
         .setId(ACTION_RESPONSE_IDS.proofSection)
-        .addTextDisplayComponents(new TextDisplayBuilder(proofContent))
-        .setButtonAccessory(addProofButton(caseIds, emojis, { disabled }))
+        .addComponents(addProofButton(caseIds, emojis, { disabled }))
         .toJSON()
-    : proofContent;
+    : null;
 
   const components = [
     headerComponent,
@@ -1026,8 +1027,9 @@ function assemble(
     text(ACTION_RESPONSE_IDS.reason, reasonText),
     ...controls,
     separator(),
-    proofSection,
+    proofContent,
     gallery,
+    proofRow,
     ...suggestions,
     ...tail,
     ...terminalComponents,
@@ -1554,10 +1556,14 @@ export function withSuggestionBlock(
   if (proofIndex === -1) {
     return null;
   }
-  const insertAt =
-    kept[proofIndex + 1]?.id === ACTION_RESPONSE_IDS.media
-      ? proofIndex + 2
-      : proofIndex + 1;
+  // Older replies have the button on the proof section itself.
+  let insertAt = proofIndex + 1;
+  if (kept[insertAt]?.id === ACTION_RESPONSE_IDS.media) {
+    insertAt++;
+  }
+  if (kept[insertAt]?.id === ACTION_RESPONSE_IDS.proofSection) {
+    insertAt++;
+  }
 
   const copies = (components: readonly APIComponentInContainer[]) =>
     components.flatMap(

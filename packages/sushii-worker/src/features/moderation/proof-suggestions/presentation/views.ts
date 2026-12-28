@@ -56,6 +56,7 @@ export interface ResponseBlockInput {
   fingerprint: string;
   suggestions: readonly ProofSuggestion[];
   targetName: string;
+  actionTime: Date;
   actionType: ActionType;
 }
 

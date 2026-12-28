@@ -72,9 +72,15 @@ other mods. It's never sent to the member and shows on the mod log entry.
 
 {/* source: packages/sushii-worker/src/features/moderation/proof-suggestions/presentation/SuggestionFlow.ts#SuggestionFlow.compute @8482dcbc, packages/sushii-worker/src/features/moderation/proof-suggestions/presentation/suggestionText.ts#SUGGESTION_ACTIONS @6e3b36ee */}
 
-After a ban, you might see a line like this under the response:
+After a ban, you might see suggestions like these under the response:
 
-> 💡 3 suggestions · from spambot's messages before the ban
+> **💡 Suggested proof for spambot**
+>
+> 💬 **9 messages** in #general<br />
+> 43–36m before the ban
+>
+> 💬 **1 message** in #twice-chat<br />
+> 39m before the ban
 
 Suggestions also appear after temporary bans, softbans, kicks, timeouts,
 warnings, and notes. Once a mod adds proof by hand, suggestions stop showing;
@@ -165,7 +171,7 @@ template** to save the result.
 
 ### After an action
 
-{/* source: packages/sushii-worker/src/features/moderation/actions/presentation/views/ModerationActionView.ts#RESPONSE_WINDOW_MS @b28a2bc1, packages/sushii-worker/src/features/moderation/actions/presentation/views/ModerationActionView.ts#assemble @c775fbe8, packages/sushii-worker/src/features/moderation/reason-templates/application/ReasonTemplateService.ts#SAVE_PROMPT_THRESHOLD @98a9a053 */}
+{/* source: packages/sushii-worker/src/features/moderation/actions/presentation/views/ModerationActionView.ts#RESPONSE_WINDOW_MS @b28a2bc1, packages/sushii-worker/src/features/moderation/actions/presentation/views/ModerationActionView.ts#assemble @cb9c26cf, packages/sushii-worker/src/features/moderation/reason-templates/application/ReasonTemplateService.ts#SAVE_PROMPT_THRESHOLD @98a9a053 */}
 
 The reply to `/ban`, `/warn` and the other action commands has buttons for 15
 minutes:
@@ -174,6 +180,7 @@ minutes:
   that action and updates the mod log. Tick **Also update the DM** to change
   the DM the member got.
 - **Delete DM** removes the DM the member got. The case and its reason stay.
+- **Add proof** appears below the proof section. Use it to attach files or add context for other moderators.
 - **Save as template** appears once the same reason has been used 3 or more
   times and isn't a template yet.
 

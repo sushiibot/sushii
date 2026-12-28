@@ -142,9 +142,7 @@ describe("ResponseSuggestions", () => {
     await ctx.attach();
 
     const edit = json(ctx.interaction.editReply.mock.calls[0][0]);
-    expect(edit).toContain(
-      "**💡 1 suggestion** · from spambot's messages before the ban",
-    );
+    expect(edit).toContain("**💡 Suggested proof for spambot**");
     expect(edit).toContain(`"id":${ACTION_RESPONSE_IDS.suggestionsRow}`);
     expect(edit).not.toContain("secret deleted spam text");
     expect(
@@ -212,7 +210,7 @@ describe("ResponseSuggestions", () => {
 
     expect(ctx.sleep.mock.calls.reduce((n, [ms]) => n + ms, 0)).toBe(5_000);
     expect(json(ctx.interaction.editReply.mock.calls[0][0])).toContain(
-      "still visible",
+      "**4 messages**",
     );
   });
 

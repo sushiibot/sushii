@@ -24,7 +24,8 @@ type ProofEntry = Pick<
   | "sourceMessageUrl"
   | "sourceAuthorId"
   | "sourceContent"
->;
+> &
+  Partial<Pick<CaseProof, "source">>;
 
 export function proofHeading(emojis: ProofEmojis): string {
   return `**${withEmoji(emojis.lock, "Proof")}** · mods only`;
@@ -54,6 +55,31 @@ function escapeQuotedText(text: string): string {
 
 function fileCount(count: number): string {
   return count === 1 ? "1 file" : `${count} files`;
+}
+
+/** Suggested proof is stored as one label and a list of raw links per channel.
+ * Keep the original row for deduplication and the full case detail view. */
+export function compactProofEntryText(
+  proof: ProofEntry,
+  emojis: ProofEmojis,
+): string {
+  const { content } = proof;
+  if (proof.source !== "suggestion" || !content) {
+    return proofEntryText(proof, emojis);
+  }
+
+  // AutoMod rule names may contain separators and URLs.
+  const separator = content.lastIndexOf(" · ");
+  if (separator === -1) {
+    return content;
+  }
+  const label = content.slice(0, separator);
+  const links = content.slice(separator + 3);
+  const heading = label.replace(
+    /^(?:💬|🗑️) (\d+ (?:deleted )?messages?) in (<#\d+>)/u,
+    "$2 **$1**",
+  );
+  return `${heading}\n${links}`;
 }
 
 export function proofEntryText(

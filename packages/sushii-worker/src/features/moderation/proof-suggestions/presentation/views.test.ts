@@ -157,6 +157,7 @@ describe("response suggestion block", () => {
       fingerprint: FP,
       suggestions,
       targetName: "spam_bot",
+      actionTime: ACTION_TIME,
       actionType: ActionType.Ban,
     });
     const text = json(block);
@@ -172,16 +173,17 @@ describe("response suggestion block", () => {
     const content = responseBlockText({
       suggestions,
       targetName: "spam_bot",
+      actionTime: ACTION_TIME,
       actionType: ActionType.Ban,
     });
     expect(content).toBe(
       [
-        "**💡 3 suggestions** · from spam\\_bot's messages before the ban",
-        `> 🗑️ **4 deleted messages** in <#${GENERAL}> · <t:1793098380:R> – <t:1793098740:R>`,
-        "> 🤖 **AutoMod alert** · Scam links · <t:1793098680:R>",
-        "> 💬 **2 messages** in <#1029384756102938403> · still visible · <t:1793091000:R> – <t:1793091600:R>",
-        "-# Adds up to 7 links. Review shows previews only you can see.",
-      ].join("\n"),
+        "**💡 Suggested proof for spam\\_bot**",
+        `🗑️ **4 deleted messages** in <#${GENERAL}>\n-# 7–1m before the ban`,
+        "🤖 **AutoMod alert** · Scam links\n-# 2m before the ban",
+        "💬 **2 messages** in <#1029384756102938403>\n-# 2h before the ban",
+        "-# Adds up to 7 links. Previews are private.",
+      ].join("\n\n"),
     );
 
     const row = block.find((c) => c.id === ACTION_RESPONSE_IDS.suggestionsRow);
@@ -201,10 +203,11 @@ describe("response suggestion block", () => {
         recentSuggestion({ deletedCount: 1 }),
       ],
       targetName: "spambot",
+      actionTime: ACTION_TIME,
       actionType: ActionType.Kick,
     });
     expect(text).toContain("**Last 2 of 214 messages**");
-    expect(text).toContain("· 1 deleted ·");
+    expect(text).toContain("before the kick · 1 deleted");
     expect(text).toContain("before the kick");
     expect(text).toContain("-# Adds up to 4 links.");
 
@@ -212,6 +215,7 @@ describe("response suggestion block", () => {
       responseBlockText({
         suggestions: [recentSuggestion()],
         targetName: "spambot",
+        actionTime: ACTION_TIME,
         actionType: ActionType.Warn,
       }),
     ).toContain("-# Adds 2 links.");

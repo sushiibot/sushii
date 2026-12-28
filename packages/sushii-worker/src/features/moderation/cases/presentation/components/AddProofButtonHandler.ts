@@ -620,6 +620,7 @@ export class AddProofButtonHandler extends ButtonHandler {
           fingerprint: flow.fingerprint(suggestions),
           suggestions,
           targetName: moderationCase.userTag,
+          actionTime: moderationCase.actionTime,
           actionType: moderationCase.actionType,
         });
       }

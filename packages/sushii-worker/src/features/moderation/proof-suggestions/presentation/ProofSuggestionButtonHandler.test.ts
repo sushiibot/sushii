@@ -227,6 +227,7 @@ function responseMessage() {
         fingerprint: FP,
         suggestions: SUGGESTIONS,
         targetName: moderationCase.userTag,
+        actionTime: moderationCase.actionTime,
         actionType: ActionType.Ban,
       }),
     ) ?? message,
